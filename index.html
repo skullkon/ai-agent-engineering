@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light" data-font="serif" data-size="md" data-measure="normal">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI &amp; Agent Engineering: Учебник для Senior Backend</title>
+  <meta name="description" content="Интерактивный учебник по LLM, AI-агентам и AI-native разработке для Senior Backend на базе курсов Stanford CS336, CS329Z и CS146S.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AI &amp; Agent Engineering: Учебник для Senior Backend">
+  <meta property="og:description" content="20 глав, 4 интерактивные лаборатории, 38 вопросов самопроверки и 41 схема на базе Stanford CS336, CS329Z и CS146S.">
+  <meta property="og:url" content="https://skullkon.github.io/ai-agent-engineering/">
+  <meta property="og:image" content="https://skullkon.github.io/ai-agent-engineering/assets/images/00-hero-stack.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AI &amp; Agent Engineering: Учебник для Senior Backend">
+  <meta name="twitter:description" content="Интерактивный учебник по LLM, AI-агентам и AI-native разработке на базе Stanford CS336, CS329Z и CS146S.">
+  <meta name="twitter:image" content="https://skullkon.github.io/ai-agent-engineering/assets/images/00-hero-stack.png">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="site/vendor/katex.min.css">
+  <link rel="stylesheet" href="site/vendor/hljs-light.css" id="hljs-theme-light">
+  <link rel="stylesheet" href="site/vendor/hljs-dark.css" id="hljs-theme-dark" disabled>
+  <link rel="stylesheet" href="site/styles.css">
+</head>
+<body>
+  <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+
+  <!-- Top Utility Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="icon-control" id="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="Показать или скрыть оглавление">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <line x1="9" y1="4" x2="9" y2="20"></line>
+        </svg>
+      </button>
+      <div class="breadcrumb" id="breadcrumb">
+        <span class="breadcrumb-part" id="breadcrumb-part">Введение</span>
+        <span class="breadcrumb-sep" aria-hidden="true">/</span>
+        <span class="breadcrumb-chapter" id="breadcrumb-chapter">Загрузка</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" class="topbar-btn" id="search-open-btn" aria-label="Поиск по учебнику">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        </svg>
+        <span class="topbar-btn-label">Поиск</span>
+        <kbd class="topbar-kbd">/</kbd>
+      </button>
+
+      <div class="popover-anchor">
+        <button type="button" class="topbar-btn" id="prefs-toggle" aria-expanded="false" aria-controls="prefs-popover" aria-label="Настройки чтения">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19l4.5-14h1L14 19"></path>
+            <line x1="5.8" y1="14" x2="12.2" y2="14"></line>
+            <path d="M16 14c0-2 1.2-3 2.8-3s2.2.9 2.2 2.4V19"></path>
+            <path d="M21 15.6c-1.8 0-4.8.4-4.8 1.9 0 1 .9 1.6 2.1 1.6 1.5 0 2.7-1 2.7-2.2"></path>
+          </svg>
+          <span class="topbar-btn-label">Вид</span>
+        </button>
+
+        <div class="prefs-popover" id="prefs-popover" role="region" aria-label="Настройки отображения текста" hidden>
+          <div class="pref-group">
+            <span class="pref-label">Шрифт текста</span>
+            <div class="seg-row" role="group" aria-label="Выбор шрифта">
+              <button type="button" class="seg-btn" data-pref-font="serif">Literata</button>
+              <button type="button" class="seg-btn" data-pref-font="sans">IBM Plex</button>
+            </div>
+          </div>
+          <div class="pref-group">
+            <span class="pref-label">Размер шрифта</span>
+            <div class="seg-row" role="group" aria-label="Размер шрифта">
+              <button type="button" class="seg-btn" data-pref-size="sm">Компакт</button>
+              <button type="button" class="seg-btn" data-pref-size="md">Норма</button>
+              <button type="button" class="seg-btn" data-pref-size="lg">Крупно</button>
+            </div>
+          </div>
+          <div class="pref-group">
+            <span class="pref-label">Ширина строки</span>
+            <div class="seg-row" role="group" aria-label="Ширина колонки чтения">
+              <button type="button" class="seg-btn" data-pref-measure="normal">65 ch</button>
+              <button type="button" class="seg-btn" data-pref-measure="wide">74 ch</button>
+            </div>
+          </div>
+          <div class="pref-group pref-row-inline">
+            <label class="pref-check">
+              <input type="checkbox" id="focus-mode-toggle">
+              <span>Режим фокуса <kbd>F</kbd></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="topbar-btn" id="theme-toggle" aria-label="Переключить тему оформления">
+        <span class="theme-icon-slot" id="theme-icon-slot" aria-hidden="true"></span>
+        <span class="topbar-btn-label" id="theme-label">Тёмная</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Left Navigation Drawer -->
+    <aside class="sidebar" id="sidebar" aria-label="Навигация по учебнику">
+      <div class="sidebar-head">
+        <a href="#00-roadmap" class="brand">
+          <span class="brand-colophon">CS336 · CS329Z · CS146S</span>
+          <span class="brand-title">AI &amp; Agent Engineering</span>
+          <span class="brand-sub">Учебник для Senior Backend</span>
+        </a>
+        <button type="button" class="icon-control mobile-only" id="sidebar-close" aria-label="Закрыть оглавление">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="track-section">
+        <div class="track-label">Маршрут чтения</div>
+        <div class="track-pills" id="track-pills" role="group" aria-label="Фильтр маршрута чтения"></div>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span id="progress-label">Прочитано</span>
+          <span class="mono-val" id="progress-text">0 / 20</span>
+        </div>
+        <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0" id="progress-bar">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+      </div>
+
+      <nav class="chapter-nav" id="chapter-nav" aria-label="Главы учебника"></nav>
+
+      <div class="sidebar-foot">
+        <button type="button" class="export-notes-btn" id="export-notes-btn">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <path d="M5 20h14"></path>
+          </svg>
+          <span>Экспорт заметок (.md)</span>
+          <span class="notes-count-badge" id="notes-count-badge">0</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+    <!-- Main Reading Surface (directly on warm paper ground) -->
+    <main class="main-area" id="main-area">
+      <div class="reader-layout">
+        <div class="reading-column">
+          <div class="chapter-meta-bar" id="chapter-meta-bar" hidden>
+            <div class="meta-items" id="chapter-meta-items"></div>
+            <div class="meta-jumps" id="chapter-meta-jumps"></div>
+          </div>
+
+          <article class="prose" id="article-content">
+            <div class="state-box" role="status" aria-live="polite">
+              <p class="state-title">Загрузка глав учебника...</p>
+              <p class="state-desc">Подготавливаем текст, формулы и диаграммы для офлайн-чтения.</p>
+            </div>
+          </article>
+
+          <!-- Contextual Interactive Lab Mount -->
+          <section class="interactive-lab" id="lab-section" aria-labelledby="lab-heading" hidden>
+            <div class="section-head-row">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="section-icon" aria-hidden="true">
+                <line x1="4" y1="6" x2="20" y2="6"></line>
+                <line x1="4" y1="12" x2="20" y2="12"></line>
+                <line x1="4" y1="18" x2="20" y2="18"></line>
+                <circle cx="9" cy="6" r="2" fill="var(--surface)"></circle>
+                <circle cx="15" cy="12" r="2" fill="var(--surface)"></circle>
+                <circle cx="11" cy="18" r="2" fill="var(--surface)"></circle>
+              </svg>
+              <h2 class="section-title" id="lab-heading">Лаборатория</h2>
+            </div>
+            <p class="section-subtitle" id="lab-subtitle"></p>
+            <div class="lab-body" id="lab-body"></div>
+          </section>
+
+          <!-- Active Recall Self-Check Mount -->
+          <section class="self-check" id="selfcheck-section" aria-labelledby="selfcheck-heading" hidden>
+            <div class="section-head-row">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="section-icon" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polyline points="8.5 12.5 11 15 15.5 9.5"></polyline>
+              </svg>
+              <h2 class="section-title" id="selfcheck-heading">Проверка понимания</h2>
+              <span class="selfcheck-score mono-val" id="selfcheck-score">0 / 2</span>
+            </div>
+            <div class="selfcheck-list" id="selfcheck-list"></div>
+          </section>
+
+          <!-- Per-Chapter Local Notes -->
+          <section class="notes-section" id="notes-section" aria-labelledby="notes-heading" hidden>
+            <div class="notes-head">
+              <div class="section-head-row">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="section-icon" aria-hidden="true">
+                  <path d="M12 20h9"></path>
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                </svg>
+                <h2 class="section-title" id="notes-heading">Личные заметки к главе</h2>
+              </div>
+              <span class="notes-status" id="notes-status">Хранятся локально в браузере</span>
+            </div>
+            <label for="chapter-notes-input" class="visually-hidden">Текст заметки к текущей главе</label>
+            <textarea id="chapter-notes-input" rows="4" placeholder="Запишите ключевые выводы, вопросы к команде или идеи для сервиса..."></textarea>
+            <p class="notes-empty-hint" id="notes-empty-hint">Заметок к этой главе пока нет. Всё сохраняется автоматически и выгружается в один Markdown-файл через боковую панель.</p>
+          </section>
+
+          <!-- Footer & Pager -->
+          <footer class="chapter-footer" id="chapter-footer" hidden>
+            <div class="footer-read-row">
+              <label class="read-check">
+                <input type="checkbox" id="mark-read-checkbox">
+                <span>Отметить главу как прочитанную</span>
+              </label>
+              <span class="footer-track-hint" id="footer-track-hint"></span>
+            </div>
+            <nav class="pager" aria-label="Переход между главами">
+              <a href="#" class="pager-btn pager-prev" id="pager-prev" hidden>
+                <span class="pager-dir">Предыдущая глава</span>
+                <span class="pager-title"></span>
+              </a>
+              <a href="#" class="pager-btn pager-next" id="pager-next" hidden>
+                <span class="pager-dir">Следующая глава</span>
+                <span class="pager-title"></span>
+              </a>
+            </nav>
+          </footer>
+        </div>
+
+        <!-- Sticky Right TOC -->
+        <aside class="toc-panel" id="toc-panel" aria-label="Содержание главы">
+          <div class="toc-sticky">
+            <div class="toc-heading">На этой странице</div>
+            <nav class="toc-nav" id="toc-nav"></nav>
+            <div class="toc-shortcuts" aria-label="Горячие клавиши">
+              <div><kbd>←</kbd> <kbd>→</kbd> переключение глав</div>
+              <div><kbd>/</kbd> поиск по книге</div>
+              <div><kbd>F</kbd> режим фокуса</div>
+              <div><kbd>Esc</kbd> закрыть окно</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Native Command Palette Search Dialog -->
+  <dialog class="search-dialog" id="search-dialog" aria-labelledby="search-dialog-title">
+    <div class="search-dialog-inner">
+      <div class="search-dialog-head">
+        <h2 id="search-dialog-title" class="visually-hidden">Поиск по всему учебнику</h2>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        </svg>
+        <label for="search-input" class="visually-hidden">Запрос для поиска</label>
+        <input type="search" id="search-input" placeholder="Искать по 20 главам (например: KV-cache, MCP, pass^k)..." autocomplete="off">
+        <button type="button" class="icon-control" id="search-close-btn" aria-label="Закрыть поиск">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="search-dialog-body" id="search-dialog-body"></div>
+      <div class="search-dialog-foot">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> выбор</span>
+        <span><kbd>Enter</kbd> открыть</span>
+        <span><kbd>Esc</kbd> закрыть</span>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Zoom Lightbox Dialog -->
+  <dialog class="lightbox-dialog" id="lightbox-dialog" aria-label="Увеличенный просмотр иллюстрации">
+    <div class="lightbox-toolbar">
+      <span class="lightbox-caption" id="lightbox-caption">Иллюстрация</span>
+      <button type="button" class="icon-control lightbox-close" id="lightbox-close" aria-label="Закрыть просмотр">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="lightbox-body" id="lightbox-body"></div>
+  </dialog>
+
+  <!-- Status Toast (only for real completed actions like clipboard/export) -->
+  <div class="status-toast" id="status-toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Offline Vendored Libraries & Data -->
+  <script src="site/vendor/marked.min.js"></script>
+  <script src="site/vendor/katex.min.js"></script>
+  <script src="site/vendor/highlight.min.js"></script>
+  <script src="site/vendor/mermaid.min.js"></script>
+  <script src="site/chapters-data.js"></script>
+  <script src="site/interactive-labs.js"></script>
+  <script src="site/app.js"></script>
+</body>
+</html>
