@@ -49,6 +49,15 @@
         <kbd class="topbar-kbd">/</kbd>
       </button>
 
+      <button type="button" class="topbar-btn exp-toggle" id="exp-toggle" aria-pressed="false" aria-label="Переключить экспериментальную версию глав">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 3h6"></path>
+          <path d="M10 3v6.5L5.2 18a2 2 0 0 0 1.8 3h10a2 2 0 0 0 1.8-3L14 9.5V3"></path>
+          <line x1="7.5" y1="15.5" x2="16.5" y2="15.5"></line>
+        </svg>
+        <span class="topbar-btn-label">Experimental</span>
+      </button>
+
       <div class="popover-anchor">
         <button type="button" class="topbar-btn" id="prefs-toggle" aria-expanded="false" aria-controls="prefs-popover" aria-label="Настройки чтения">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -152,6 +161,17 @@
     <main class="main-area" id="main-area">
       <div class="reader-layout">
         <div class="reading-column">
+          <div class="exp-banner" id="exp-banner" role="region" aria-label="Режим экспериментальной версии" hidden>
+            <div class="exp-banner-text">
+              <strong id="exp-banner-title">Experimental: черновая редакция</strong>
+              <span id="exp-banner-desc">Показываются обновлённые версии глав после аудита слепых читателей. Стабильная версия не изменена.</span>
+            </div>
+            <div class="exp-banner-actions">
+              <button type="button" class="exp-action-btn" id="exp-changelog-btn">Что изменено</button>
+              <button type="button" class="exp-action-btn exp-action-subtle" id="exp-exit-btn">Вернуться к стабильной</button>
+            </div>
+          </div>
+
           <div class="chapter-meta-bar" id="chapter-meta-bar" hidden>
             <div class="meta-items" id="chapter-meta-items"></div>
             <div class="meta-jumps" id="chapter-meta-jumps"></div>
@@ -277,10 +297,39 @@
     </div>
   </dialog>
 
+  <!-- Native Experimental Changelog Dialog -->
+  <dialog class="exp-dialog" id="exp-dialog" aria-labelledby="exp-dialog-title">
+    <div class="lightbox-toolbar">
+      <span class="lightbox-caption" id="exp-dialog-title">Experimental: журнал изменений</span>
+      <button type="button" class="icon-control" id="exp-dialog-close" aria-label="Закрыть журнал изменений">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="exp-dialog-body" id="exp-dialog-body"></div>
+  </dialog>
+
   <!-- Native Zoom Lightbox Dialog -->
   <dialog class="lightbox-dialog" id="lightbox-dialog" aria-label="Увеличенный просмотр иллюстрации">
     <div class="lightbox-toolbar">
       <span class="lightbox-caption" id="lightbox-caption">Иллюстрация</span>
+      <div class="lightbox-controls" role="group" aria-label="Управление масштабом">
+        <button type="button" class="lb-btn" id="lb-zoom-out" aria-label="Уменьшить масштаб">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+        <span class="lb-zoom-val mono-val" id="lb-zoom-val">100%</span>
+        <button type="button" class="lb-btn" id="lb-zoom-in" aria-label="Увеличить масштаб">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+        <button type="button" class="lb-btn lb-btn-text" id="lb-zoom-reset">По экрану</button>
+      </div>
       <button type="button" class="icon-control lightbox-close" id="lightbox-close" aria-label="Закрыть просмотр">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -300,6 +349,7 @@
   <script src="site/vendor/highlight.min.js"></script>
   <script src="site/vendor/mermaid.min.js"></script>
   <script src="site/chapters-data.js"></script>
+  <script src="site/experimental-data.js"></script>
   <script src="site/interactive-labs.js"></script>
   <script src="site/app.js"></script>
 </body>

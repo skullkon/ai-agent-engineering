@@ -1,44 +1,63 @@
 # Глава 11. Архитектура памяти агентов
 
-От stateless-вызовов LLM к production-подсистемам долговременного состояния: таксономия CoALA, четыре паттерна хранения и консолидации, битемпоральные графы, бенчмарки и режимы отказа.
+*От stateless-вызовов LLM к продакшен-подсистемам долговременного состояния: четыре опорные архитектуры (`CoALA`, `MemGPT`, `Mem0`, `Zep/Graphiti`), бенчмарки и защита от отравления памяти.*
 
 **Источники:** CS329Z Lecture 07 (*Agent Memory Architectures*), CoALA (Sumers et al., TMLR 2024), MemGPT (Packer et al., 2023/2024), Generative Agents (Park et al., UIST 2023), Voyager (Wang et al., 2023), AWM (Wang et al., 2024), Reflexion (Shinn et al., 2023), Mem0 (Chhikara et al., 2025), Zep/Graphiti (Rasmussen et al., 2025), Sleep-time Compute (Lin et al., 2025), A-MEM (Xu et al., 2025), MemoryOS (Kang et al., 2025), LoCoMo (ACL 2024), PersonaMem (2025), LongMemEval (ICLR 2025), LongMemEval-v2 (2026), MemoryArena (2026), AgentPoison (2024), PrivacyLens (2024).
+
+> [!NOTE]
+> **Суть главы за 30 секунд**
+> - **Проблема:** LLM — чистая stateless-функция. Склеивать историю недельных сессий в промпт дорого (`prefill`), шумно (`context rot`) и ломается, когда факты пользователя меняются со временем.
+> - **Главная идея:** память агента — не одна векторная коллекция, а **иерархия из 4 типов (`CoALA`)** со своими контрактами записи, чтения, инвалидации и доверия (`trust_level`).
+> - **Что вы разберёте:** 4 опорные архитектуры (`CoALA`, `MemGPT/Letta`, `Mem0`, `Zep/Graphiti`), обзор остальных подходов в одной таблице, бенчмарки (`LoCoMo`, `LongMemEval`, `MemoryArena`) и гибридную реализацию с битемпоральностью и GDPR-удалением.
+> - **Ориентир на практике:** в `80%` B2B-продуктов начинайте с `PostgreSQL + pgvector + FTS` и файлов `SKILL.md`; к графам переходите, только когда eval докажет проблему временных конфликтов.
 
 ---
 
 ## Зачем это бэкенд-инженеру
 
-С точки зрения распределённых систем LLM — это **чистая stateless-функция**: каждый вызов принимает плоский массив токенов и возвращает распределение над следующим токеном. Между запросами модель не сохраняет никакого состояния, кроме того, что зашито в её весах на этапе обучения (параметрическая память). Для разового чат-запроса этого достаточно, но для production-агента, живущего неделями и выполняющего сотни сессий, наивный подход «склеить всю историю в промпт» ломается по трём фронтам одновременно:
+Для production-агента, живущего неделями и выполняющего сотни сессий, наивный подход «отправить всю историю в промпт» ломается по трём фронтам:
 
-1. **Экономика и latency (`prefill`).** При длине контекста $L$ стоимость attention растёт как $O(L^2)$, а KV-cache линейно съедает HBM. Если агент ведёт пользователя 50 сессий по 4k токенов, передавать все 200k токенов на каждый ход — значит платить за повторное чтение одних и тех же фактов, даже когда релевантны только три строчки.
-2. **Деградация качества (`context rot`).** Даже когда окно вмещает весь лог, внимание модели размывается между тысячами шумных записей (например, промежуточных выводов инструментов и отменённых решений). Точность извлечения падает задолго до формального лимита окна.
-3. **Эволюция истины и мутации.** В реальном бэкенде данные меняются: пользователь сменил тариф, у него появилась аллергия на глютен, API перешёл с `v1` на `v2`. В плоском аппенд-логе одновременно лежат «я люблю пиццу» (2020) и «у меня аллергия на глютен» (2023) — без явного механизма разрешения конфликтов и временной валидности модель галлюцинирует устаревшее состояние.
+1. **Экономика и latency (`prefill`).** При длине контекста $L$ стоимость внимания растёт как $O(L^2)$, а KV-cache линейно съедает GPU-память. Перечитывать 200k токенов ради трёх нужных фактов бессмысленно.
+2. **Деградация качества (`context rot`).** Шум отменённых решений и старых логов размывает внимание задолго до формального лимита окна.
+3. **Эволюция истины и мутации.** В плоском логе одновременно лежат «я люблю пиццу» (2020) и «у меня аллергия на глютен» (2023). Без явного разрешения конфликтов модель галлюцинирует устаревшее состояние.
 
-Бэкенд-аналогия здесь абсолютно точная: контекстное окно LLM — это **регистры CPU и L1-кэш**, сверхбыстрая, но крошечная и дорогая память. Внешнее хранилище сообщений — это **append-only event store** (Kafka / WAL). Структурированные факты и сущности — **реляционная/графовая БД (PostgreSQL / Neo4j)** с индексами и версионированием. Рефлексии и саммари — **materialized views**, пересчитываемые в фоне. А библиотека переиспользуемых навыков — **реестр хранимых процедур и скриптов** (runbooks / Lambda-функции), которые подгружаются по требованию. Архитектура памяти агента — это не «ещё один векторный индекс», а полноценная иерархия хранения со своими контрактами записи, чтения, инвалидации и политики доступа.
+Точная бэкенд-аналогия:
+- контекстное окно LLM — **L1-кэш / регистры CPU**;
+- сырая история диалогов — **append-only event store** (Kafka / WAL);
+- факты и сущности — **PostgreSQL / Neo4j** с индексами и версионированием;
+- саммари и рефлексии — **materialized views**;
+- переиспользуемые навыки — **реестр хранимых процедур / runbooks**.
 
 ---
 
-## Таксономия памяти: фреймворк CoALA
+## Четыре опорные архитектуры памяти
 
-В работе **CoALA** (*Cognitive Architectures for Language Agents*, Sumers et al., TMLR 2024) предложена модульная модель, адаптирующая классическую когнитивную науку (SOAR, ACT-R) под LLM-агентов. Память делится на **четыре функционально различных типа** — один кратковременный и три долговременных.
+Чтобы не утонуть в потоке публикаций, держим в фокусе **четыре фундаментальные архитектуры**. Все остальные заметные работы собраны в сводной таблице сразу после них.
 
-| Тип памяти | Что хранит | Хранилище (storage engine) | TTL / жизнь записи | Способ извлечения (`retrieval`) | Паттерн мутации | Бэкенд-аналогия |
-|---|---|---|---|---|---|---|
-| **Working** (рабочая) | Текущая цель, системные инструкции, последние сообщения, промежуточные результаты `tool calls` | Контекстное окно LLM (VRAM / KV-cache) | Сессия / один ход (перезаписывается при переполнении) | Прямое внимание (всегда в промпте) | Перезапись / сдвиг FIFO-окна, compaction | L1-кэш / стек вызовов / request-scoped RAM |
-| **Episodic** (эпизодическая) | Конкретные события и траектории во времени: диалоги, действия, ошибки, фидбек среды | Append-only лог (Postgres, Elasticsearch, vector DB) | Дни–годы (архивация / ротация по retention) | Временной диапазон + BM25 + dense-эмбеддинги | `INSERT`-only (иммутабельный журнал) | Event Store / audit log / WAL |
-| **Semantic** (семантическая) | Обобщённые факты, сущности, предпочтения пользователя, знания о домене | KV-store, реляционная БД, Knowledge Graph + vector DB | Неограниченно (до опровержения или GDPR-удаления) | Hybrid search (graph traversal + vector + filters) | `UPSERT`, битемпоральная инвалидация, `DELETE` | Master DB / entity graph / materialized view |
-| **Procedural** (процедурная) | Исполняемые навыки, алгоритмы, runbooks, инструкции и промпты | Файловая система, Git-репозиторий, реестр кода (`SKILL.md`, JS/Python) | До изменения контракта среды / API | Семантический поиск по описанию или progressive disclosure | Версионирование, PR/тестирование, offline-индукция | Stored procedures / Helm-чарты / CI-пайплайны |
+### 1. CoALA — таксономия памяти (Sumers et al., TMLR 2024)
+
+Фреймворк **CoALA** (*Cognitive Architectures for Language Agents*) делит память на четыре функционально разных типа — один кратковременный и три долговременных:
+
+| Тип памяти | Что хранит | Хранилище и TTL | Retrieval / мутация | Бэкенд-аналогия |
+| :--- | :--- | :--- | :--- | :--- |
+| **Working** | Текущая цель, инструкции, свежие шаги и tool outputs | Контекстное окно LLM; живёт 1 сессию/ход | Прямое внимание; FIFO / compaction | L1-кэш / стек вызовов |
+| **Episodic** | Конкретные события, диалоги, ошибки и фидбек среды | Append-only лог (Postgres/FTS/vector); дни–годы | Время + BM25 + dense; `INSERT`-only | Event Store / WAL |
+| **Semantic** | Факты, сущности, предпочтения и знания о домене | KV / реляционная БД / Graph + vector; до отмены/RTBF | Hybrid + graph; `UPSERT` / битемпоральный `UPDATE` | Master DB / entity graph |
+| **Procedural** | Навыки, алгоритмы, runbooks (`SKILL.md`, скрипты) | ФС / Git / реестр кода; до смены API | Поиск по описанию / lazy load; PR и версии | Stored procedures / CI |
 
 > [!IMPORTANT]
-> **Ключевая ошибка в ранних LLM-системах** — сваливать все четыре типа в одну коллекцию векторной БД. Векторный поиск отлично находит тематически близкие куски текста, но плохо отличает «вчера пользователь сказал, что переехал» (мутация семантического факта) от «год назад он пошутил про переезд» (шумный эпизод) и совершенно не годится для детерминированного выбора нужной версии runbook.
+> **Главная ошибка ранних LLM-систем** — сваливать все четыре типа в одну векторную коллекцию. Векторный поиск не отличает свежую мутацию факта («переехал вчера») от прошлогодней шутки и не годится для выбора нужной версии runbook.
 
-Отдельный аспект CoALA — **внутреннее пространство действий (`internal actions`)**. Агент воздействует не только на внешний мир (`API`, браузер, shell), но и на собственную память через явные операции `retrieval`, `learning` и `reasoning`. В терминах бэкенда это означает, что контур памяти — полноправный stateful-компонент в цикле управления, а не пассивный pre-hook перед вызовом модели.
+Отдельный вклад CoALA — **внутреннее пространство действий (`internal actions`)**: агент явно обращается к памяти через операции `retrieval`, `learning` и `reasoning`, а не полагается только на пассивный pre-hook перед вызовом модели.
 
----
+### 2. MemGPT / Letta — виртуальная память в стиле ОС (Packer et al., 2023/2024)
 
-## Четыре архитектурных паттерна памяти
+**MemGPT** (выросший в open-source фреймворк **Letta**) переносит идею **страничного обмена (paging)** из ОС на LLM. Вместо «бесконечного окна» агент сам управляет ограниченным рабочим буфером с помощью tool calls:
 
-На лекции CS329Z выделены четыре устойчивых паттерна, из которых собирают почти все современные agent memory-системы. На практике их редко применяют поодиночке: production-архитектура обычно комбинирует иерархию уровней с фоновым обслуживанием.
+- **System Prompt (read-only)** — правила и схемы функций памяти.
+- **Working Context (read-write)** — компактный блок ключевых фактов о пользователе (`append` / `replace`).
+- **FIFO Queue** — хвост последних сообщений. При нехватке места Queue Manager шлёт сигнал `Memory Pressure`, и агент сам сохраняет важное перед вытеснением старых реплик.
+- **Recall Storage** (вся сырая история) и **Archival Storage** (семантический архив с пагинированным поиском).
 
 ```mermaid
 flowchart TB
@@ -49,15 +68,13 @@ flowchart TB
     end
 
     subgraph Control["Memory Control Plane"]
-        Tools["Function Executor (tool calls)"]
-        QM["Queue Manager (eviction)"]
-        SkillIdx["Skill Metadata Index (progressive disclosure)"]
+        Tools["Function Executor (memory tool calls)"]
+        QM["Queue Manager (memory pressure / eviction)"]
     end
 
     subgraph Storage["External Storage Tiers (L2 / Disk)"]
         Recall["Recall Storage (append-only log / SQL + FTS)"]
-        Archival["Archival Storage (Vector DB / Graph)"]
-        Skills["Procedural Store (SKILL.md / scripts)"]
+        Archival["Archival Storage (Vector DB / paginated)"]
     end
 
     QM -->|"flush overflow"| Recall
@@ -65,121 +82,115 @@ flowchart TB
     Tools <-->|"append / replace"| Core
     Tools <-->|"search / paginate"| Recall
     Tools <-->|"insert / search"| Archival
-    SkillIdx -->|"metadata snippets"| Sys
-    Tools -->|"lazy load on trigger"| Skills
 ```
 
-### Паттерн 1. Библиотеки навыков (Procedural Memory)
-
-Идея проста: если агент успешно решил сложную задачу (цепочка из 20 вызовов инструментов или фрагмент рабочего кода), не заставляйте его выводить то же решение с нуля в следующей сессии. Зафиксируйте траекторию как переиспользуемую процедуру.
-
-- **Voyager (Wang et al., 2023)** первым показал мощь исполняемой процедурной памяти на примере Minecraft. Вместо fine-tuning весов агент хранит каждый освоенный навык как модульную JavaScript-функцию (API Mineflayer). Навыки **композиционны**: более сложная процедура вызывает ранее сохранённые. Поиск выполняется по векторному эмбеддингу описания навыка, а перенос библиотеки в новый мир позволяет сразу решать сложные задачи без катастрофического забывания.
-- **Agent Workflow Memory — AWM (Wang et al., 2024)** обобщает идею на веб-навигацию (WebArena, Mind2Web). Из прошлых траекторий извлекаются параметризованные шаблоны подзадач — например, для редактирования сущности в админке: `clear('field_id') -> fill('field_id', 'new_value') -> click('save_button_id')`. Поддерживаются два режима: *offline* (индукция из обучающего корпуса) и *online* (пополнение на лету по ходу тестовых запросов). На кросс-шаблонном сплите WebArena AWM поднял общий success rate с **20.5%** (BrowserGym) и **23.2%** (AutoEval) до **33.2%** — выше, чем вручную написанные людьми сценарии SteP (**32.1%**). Основной рывок качества происходит в фазе быстрого накопления (~первые 40 примеров), после чего метрика стабилизируется.
-- **Skill Files (`SKILL.md` / progressive disclosure).** В современных пользовательских агентах (включая архитектуру Anthropic Agent Skills) навык оформляется как директория: файл `SKILL.md` с YAML-frontmatter (`name`, `description`) и Markdown-инструкциями, плюс вспомогательные документы (`forms.md`) и скрипты (`apply_template.py`). В системный промпт попадают только короткие метаданные всех навыков; полное содержимое подгружается лениво через инструмент (`cat /mnt/skills/pdf/SKILL.md`), когда задача действительно требует этого навыка.
-
-**Главный trade-off:** процедурная память хрупка в динамических средах. Если изменилась вёрстка UI, обновилась схема API или в игру поставили мод с другими правилами, закэшированный навык превращается в источник систематических сбоев — нужен явный механизм валидации и инвалидации по ошибкам исполнения.
-
-### Паттерн 2. Иерархическая память в стиле ОС (MemGPT / Letta и MemoryOS)
-
-Паттерн **MemGPT** (Packer et al., 2023/2024, развившийся в open-source фреймворк **Letta**) прямо заимствует архитектуру виртуальной памяти ОС. У LLM нет «бесконечного окна», но у неё есть иллюзия неограниченной памяти за счёт **страничного обмена (paging)** между быстрым контекстом и внешним хранилищем.
-
-Контекстное окно разбивается на три зоны:
-- **System Instructions** (read-only) — контракт поведения и описание инструментов памяти.
-- **Working Context** (read-write) — компактный блок ключевых фактов о пользователе и текущей задаче, модифицируемый через `working_context.append()` и `working_context.replace()`.
-- **FIFO Queue** — хвост последних сообщений. При приближении к лимиту окна Queue Manager отправляет системное предупреждение `Memory Pressure`: агент сам решает, какие факты сохранить в Working Context или Archival Storage до того, как старые сообщения будут вытеснены в **Recall Storage**.
-
-Внешние уровни: **Recall Storage** (вся сырая история, поиск по подстроке и дате) и **Archival Storage** (семантический архив в векторной БД с пагинированным поиском `archival_storage.search(query, page=2)`). Управляя вызовами функций, агент сам решает, когда «сходить на диск» и подкачать нужную страницу. На бенчмарке **Deep Memory Retrieval (DMR)** прирост драматический:
+На бенчмарке **Deep Memory Retrieval (DMR)** прирост драматический:
 
 | Модель | Baseline Accuracy | + MemGPT Accuracy | Baseline ROUGE-L | + MemGPT ROUGE-L |
-|---|---:|---:|---:|---:|
+| :--- | :---: | :---: | :---: | :---: |
 | GPT-3.5 Turbo | 38.7% | **66.9%** | 0.394 | **0.629** |
 | GPT-4 | 32.1% | **92.5%** | 0.296 | **0.814** |
 | GPT-4 Turbo | 35.3% | **93.4%** | 0.359 | **0.827** |
 
-Развитие этой идеи — **MemoryOS** (Kang et al., 2025): трёхуровневая модель `STM` (кратковременные FIFO-страницы) → `MTM` (сегменты цепочек диалога с метрикой «нагрева» `Heat`: холодные сегменты вытесняются, горячие при превышении порога $\tau$ повышаются) → `LPM` (*Long-Term Persona Memory*: статический/динамический профиль пользователя и агента).
+**Компромисс:** модель сама отвечает за вызов `replace()` и `search()`. Если забудет — факт лежит на диске, но не попадёт в ответ.
 
-**Главный trade-off:** меньшее окно экономит токены и убирает деградацию на длинных дистанциях, но перекладывает критическую ответственность за управление памятью на саму LLM. Если модель забудет вызвать `replace()` при смене факта или не сделает `search()`, данные формально существуют на диске, но в ответ не попадут.
+*(Полезное дополнение к эпизодическому ранжированию — **Generative Agents**, Park et al., 2023. Каждое воспоминание ранжируется по сумме трёх нормализованных к `[0, 1]` осей:*
+$$\text{score} = \alpha_{\text{rec}} \cdot 0.995^{h} + \alpha_{\text{imp}} \cdot \text{importance} + \alpha_{\text{rel}} \cdot \cos(\mathbf{v}_q, \mathbf{v}_m)$$
+*где $h$ — часы с последнего обращения, а `importance` — оценка `1..10`, выставленная LLM один раз при записи. На примере статьи подготовка вечеринки набрала `0.91 + 0.63 + 0.80 = 2.34`. А **Reflexion** (Shinn et al., 2023) добавляет запись короткого разбора ошибок в эпизодический буфер — на HotPotQA к 3–4-й попытке это подняло успех с `≈61–66%` до **`74%`**.)*
 
-### Паттерн 3. Рефлексивная консолидация
+### 3. Mem0 — двухфазный конвейер экстракции и разрешения конфликтов (Chhikara et al., 2025)
 
-Сырые логи диалогов и траекторий имеют низкую плотность сигнала. Паттерн консолидации периодически прогоняет накопленные эпизоды через LLM, чтобы извлечь **уроки, закономерности и абстракции более высокого уровня**.
+**Mem0** (и графовый вариант `Mem0g`) решает проблему противоречий на этапе записи:
+1. **Extraction Phase:** последние $m$ сообщений и текущее саммари превращаются в кандидаты фактов (или триплеты entity-relation).
+2. **Update Phase:** из БД выбираются top-$s$ похожих записей, и LLM-резолвер выбирает одно из четырёх атомарных действий: **`ADD`**, **`UPDATE`**, **`DELETE`** или **`NOOP`**.
 
-- **Reflexion (Shinn et al., 2023)** применяет цикл `Actor → Evaluator → Self-Reflection` для обучения на ошибках без обновления весов. После провальной попытки отдельная роль (или тот же LLM с другим промптом) формулирует краткий текстовый разбор причины сбоя и кладёт его в эпизодический буфер опыта для следующей попытки. На HotPotQA (episodic memory) доля решённых задач к 3–4-й попытке вырастает примерно с **61%** (CoT only) и **66%** (raw episodic memory) до **74%** (+ Reflexion).
-- **Generative Agents (Park et al., UIST 2023)** вводит непрерывный **Memory Stream** (поток наблюдений на естественном языке) и трёхосевую формулу ранжирования при выборке:
+Против полного контекста Mem0 снижает **p95 latency ≈ на 91%** и экономит **более 90% токенов** на генерации.
 
-$$\text{score} = \alpha_{\text{recency}} \cdot \text{recency} + \alpha_{\text{importance}} \cdot \text{importance} + \alpha_{\text{relevance}} \cdot \text{relevance}$$
+### 4. Zep / Graphiti — битемпоральный граф знаний (Rasmussen et al., 2025)
 
-Все три компонента нормализуются к $[0, 1]$ через min-max scaling:
-- **Recency** (свежесть): экспоненциальное затухание $\text{recency} = 0.995^{h}$, где $h$ — число часов с момента последнего обращения к записи.
-- **Importance** (значимость): целое число от `1` (рутина вроде «почистил зубы») до `10` (ключевое событие вроде «предложили новую работу»), вычисляемое LLM **один раз при записи**.
-- **Relevance** (релевантность): косинусная близость эмбеддинга запроса и записи: $\cos(\mathbf{v}_q, \mathbf{v}_m) = \frac{\mathbf{v}_q \cdot \mathbf{v}_m}{\|\mathbf{v}_q\| \|\mathbf{v}_m\|}$.
+**Zep/Graphiti** вводит две независимые оси времени для каждого ребра-факта:
+- **`Valid time`** (`valid_from`, `valid_to`) — когда факт был истинен **в реальном мире**.
+- **`Transaction time`** (`tx_created`, `tx_expired`) — когда система **знала** об этом факте.
 
-**Конкретный расчёт** (пример из оригинальной статьи): на запрос *«What are you looking forward to the most right now?»* верхняя запись о подготовке вечеринки получает `recency = 0.91`, `importance = 0.63`, `relevance = 0.80`, что при единичных весах $\alpha = 1$ даёт итоговый балл $0.91 + 0.63 + 0.80 = 2.34$ (обгоняя более старую или менее значимую рутину). Периодически, когда сумма важности новых событий превышает порог, запускается **Reflection pass**: агент формулирует вопросы высшего порядка и записывает синтезированные выводы обратно в тот же Memory Stream, откуда они могут участвовать в следующих рефлексиях (дерево абстракций). В ablation-исследовании по рейтингу TrueSkill полная архитектура устойчиво превосходит варианты без Reflection и без Plan.
+Граф состоит из трёх подграфов: эпизодический $G_e$ (сырые сообщения), семантический $G_s$ (сущности и битемпоральные факты) и граф сообществ $G_c$. Это позволяет отвечать одновременно на «где пользователь работает *сейчас*?» и «что мы знали на дату счёта?» (*point-in-time query*). На LongMemEval Zep дал до **+18.5% точности** при снижении latency на **≈90%**, а на DMR — **94.8%** (против 93.4% у MemGPT).
 
-**Главный trade-off:** абстракция повышает переиспользуемость и сжимает контекст, но каждая LLM-рефлексия способна внести **неподтверждённое обобщение (hallucinated inference)**, которое затем само становится «истиной» для будущих решений.
-
-### Паттерн 4. Обслуживание и эволюция памяти (Memory Maintenance)
-
-В отличие от append-only архива, реальные знания о пользователе и мире конфликтуют, устаревают и дублируются. Четвёртый паттерн выносит поддержание консистентности в отдельный конвейер — синхронный (на записи) или асинхронный (в фоне).
+На двух компактных схемах ниже — конвейер `Mem0` и идея битемпоральных осей `Zep/Graphiti`:
 
 ```mermaid
-flowchart LR
-    Msg["New Messages (Event Stream)"] --> Ext["Extraction Phase (LLM)"]
-    Ext -->|"candidate facts / triplets"| Sim["Similarity Lookup (top-s)"]
-    Store[("Bi-Temporal Memory Store (Valid + Tx Time)")] --> Sim
-    Sim --> Res["Conflict Resolver (LLM)"]
-    Res -->|"ADD"| Store
-    Res -->|"UPDATE (invalidate old)"| Store
-    Res -->|"DELETE (soft/hard)"| Store
-    Res -->|"NOOP"| Drop["Discard Duplicate"]
-    Store -.->|"idle batch"| Sleep["Sleep-Time Compute (c -> c')"]
-    Sleep -.->|"learned context / summaries"| Store
+flowchart TD
+    subgraph Mem0Flow ["A. Mem0: Extraction -> Conflict Resolution"]
+        direction LR
+        Msg["New Messages"] --> Ext["LLM Extract Facts"]
+        Ext --> Lookup["Top-s Similarity Lookup"]
+        Lookup --> Res["Resolver: ADD / UPDATE / DELETE / NOOP"]
+        Res --> DB[("Fact Store")]
+    end
+
+    subgraph BiTemp ["B. Zep / Graphiti: Битемпоральные интервалы фактов"]
+        direction LR
+        Old["Fact v1: 'любит пиццу' (valid: 2020..2023, tx_expired: 2023)"]
+        New["Fact v2: 'аллергия на глютен' (valid: 2023..NULL, tx_expired: NULL)"]
+        Old -->|"инвалидация без удаления истории"| New
+    end
 ```
 
-- **Mem0 и Mem0g (Chhikara et al., 2025)** реализуют двухфазный конвейер: на *Extraction Phase* скользящее окно последних $m$ сообщений и текущее саммари превращаются в кандидаты фактов (в `Mem0g` — триплеты entity-relation). На *Update Phase* из БД достаются top-$s$ похожих записей, и LLM-резолвер выбирает одно из четырёх атомарных действий: **`ADD`**, **`UPDATE`**, **`DELETE`** или **`NOOP`**. В сравнении с полным контекстом Mem0 снижает **p95 latency примерно на 91%** и экономит **более 90% токенов** на вызовах генерации.
-- **Zep / Graphiti (Rasmussen et al., 2025)** решает проблему временных противоречий на уровне модели данных через **битемпоральный граф знаний**. Каждое ребро-факт несёт две независимые оси времени:
-  - *Valid time* ($t_{\text{valid}}, t_{\text{invalid}}$) — интервал, когда факт был истинен **в реальном мире**.
-  - *Transaction / ingestion time* ($t_{\text{created}}, t_{\text{expired}}$) — интервал, когда система **знала** об этом факте.
+### Остальные заметные работы (короткая сводка)
 
-  Граф разделён на три связанных подграфа: эпизодический $G_e$ (неизменяемые сырые сообщения), семантический $G_s$ (сущности и рёбра-отношения с битемпоральными метками) и граф сообществ $G_c$ (кластеры и макро-саммари). Такой дизайн отвечает одновременно на «где пользователь работает сейчас?» ($t_{\text{invalid}} = \varnothing$) и «что мы знали о его месте работы на дату выставления счёта?» (`point-in-time query`). На LongMemEval Zep даёт прирост точности до **+18.5%** при снижении latency на **~90%**, а на DMR достигает **94.8%** (против 93.4% у MemGPT).
-- **A-MEM (Xu et al., 2025)** вдохновлён методом Zettelkasten: за память отвечает отдельный субагент, который при вставке создаёт структурированную карточку (timestamp, content, context, keywords, tags, embedding), автоматически связывает её с top-$k$ прошлыми заметками и при необходимости **обновляет старые карточки** при появлении нового контекста.
-- **Sleep-time Compute (Lin et al., 2025)** переносит тяжёлое рассуждение с момента запроса пользователя (*test-time*) на периоды простоя (*sleep-time*). Фоновый агент заранее перерабатывает сырой контекст $c$ в предвычисленное представление $c'$ — например, превращает разрозненные противоречивые реплики («люблю синий», «красный больше синего», «серый больше всего», «ненавижу зелёный») в чистый ранжированный список `1. Grey, 2. Red, 3. Blue, 4. Green (hates)`. На stateful-версиях GSM-Symbolic и AIME это сокращает необходимый test-time compute примерно в **5×** при той же точности и Pareto-доминирует параллельный `pass@k`.
+| Работа | Тип / идея | Ключевой результат / trade-off |
+| :--- | :--- | :--- |
+| **Voyager** (Wang et al., 2023) | Процедурная библиотека JS-навыков (Minecraft) | Композиционные навыки без fine-tuning; ломаются при смене правил среды |
+| **AWM** (Wang et al., 2024) | Индукция шаблонов веб-действий (offline / online) | WebArena cross-template: `20.5–23.2%` → **`33.2%`** (выше ручных скриптов SteP `32.1%`) |
+| **MemoryOS** (Kang et al., 2025) | 3-уровневая модель `STM -> MTM -> LPM` с метрикой «нагрева» `Heat` | Горячие сегменты повышаются в долговременный профиль; сложнее тюнинг порогов |
+| **A-MEM** (Xu et al., NeurIPS 2025) | Карточки заметок в стиле Zettelkasten | Субагент связывает и обновляет старые карточки; выше стоимость записи |
+| **Sleep-time Compute** (Lin et al., 2025) | Фоновая консолидация контекста ($c \to c'$) во время простоя | Сокращает нужный test-time compute примерно в **5×** (GSM-Symbolic / AIME) |
 
-#### Сводное сравнение четырёх паттернов
+---
 
-| Паттерн | Что хранит | Когда пишет | Когда читает | Главный trade-off |
-|---|---|---|---|---|
-| **Skill Libraries / AWM** | Код, workflows, `SKILL.md` | После успешных траекторий / offline-индукции | При старте схожей задачи | Экономит шаги, но процедуры устаревают при дрейфе среды |
-| **Tiered Hierarchy (MemGPT)** | Компактный Working Context + внешний архив | По мере поступления данных и memory pressure | Working — всегда; архив — по запросу | Малое окно, но модель может ошибиться в paging |
-| **Reflective Consolidation** | Уроки, абстракции, профили | После ошибок или накопления наблюдений | Во время планирования и reasoning | Лучше обобщает, но риск галлюцинаций на сжатии |
-| **Memory Maintenance** | Выверенные факты, битемпоральный граф, $c'$ | При вставке и в фоновом sleep-time цикле | Через индексированное хранилище | Высокое качество, но расход compute и возможная потеря деталей |
+## Бенчмарки памяти: что они реально измеряют
+
+Прежде чем смотреть на код реализации, важно понять, **на чём проверяют память** — и почему «высокий `Recall@k`» ещё не гарантирует правильных ответов агента:
+
+| Бенчмарк | Домен и масштаб | Задач | Ключевой вывод |
+| :--- | :--- | :---: | :--- |
+| **LoCoMo** (ACL 2024) | Чат user–user, ≈28 сессий (≈16.6k токенов) | 7 512 | Даже при `R@50 = 82.7%` F1 у `gpt-3.5-turbo` остаётся **`40.5%–43.3%`**: найти запись ≠ правильно применить |
+| **PersonaMem** (2025) | Чат user–assistant, 5–60 сессий (26k–951k ток.) | 5 990 | Эволюция предпочтений. На 32k Mem0 дал GPT-4o **`+19.1%`** в среднем (`+24.0%` на свежих предпочтениях) |
+| **LongMemEval** (ICLR 2025) | Интерактивные ассистенты (5 способностей) | 500 | Коммерческие ассистенты теряют **≈30%** точности на temporal, updates и abstention |
+| **LongMemEval-v2** (2026) | Веб-траектории, 100–498 сессий (**25M–115M ток.**) | 451 | Файловая память с coding-агентом (`AgentRunbook-C`) обошла RAG (`AgentRunbook-R`), но медленнее |
+| **MemoryArena** (2026) | Мультисессионный agent–env цикл, 7+ сессий | 766 | Контроллеры памяти (Letta, Mem0, Mirix, Mem0g) показали **SR `0.12–0.14`** против long-context (`0.09–0.19`) и RAG (`0.15–0.20`) |
 
 ---
 
 ## Практический разбор: архитектура и код
 
-Ниже — минимальный, но структурно честный каркас гибридной памяти `HybridAgentMemory` на Python 3.11+, объединяющий:
-- **иммутабельный эпизодический лог** (append-only, с пометкой источника доверия для защиты от memory poisoning),
-- **семантическое битемпоральное хранилище фактов** (`valid_from` / `valid_to`, `tx_created` / `tx_expired`),
-- **ранжирование по Generative Agents** (recency × importance × cosine relevance),
-- **дедупликацию и разрешение конфликтов** в стиле Mem0 (`ADD`, `UPDATE`, `DELETE`, `NOOP`),
-- **политику TTL и каскадное удаление (GDPR Art. 17 / RTBF)** по `user_id`.
+Ниже — минимальный каркас гибридной памяти `HybridAgentMemory` (Python 3.11+):
+- append-only эпизоды с `trust_level` и карантином;
+- битемпоральные семантические факты (`valid_from/to`, `tx_created/expired`);
+- ранжирование Generative Agents с **корректным обновлением `last_accessed_at`** у возвращённых эпизодов;
+- разрешение конфликтов `ADD / UPDATE / DELETE / NOOP` в стиле Mem0;
+- каскадное удаление по GDPR (Right to be Forgotten).
+
+> [!NOTE]
+> **Маппинг на PostgreSQL в продакшене:** таблицы `episodes` (`pgvector` + `tsvector` FTS + `expires_at` TTL) и `facts` (битемпоральные столбцы `tstzrange` с `EXCLUDE USING gist` против пересекающихся активных версий + Row-Level Security по `user_id` / `tenant_id`).
 
 ```python
 from __future__ import annotations
-import math, uuid
-from dataclasses import dataclass, field
+import math
+import uuid
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Callable, Literal
 
+
 class MemoryOp(str, Enum):
     ADD, UPDATE, DELETE, NOOP = "ADD", "UPDATE", "DELETE", "NOOP"
 
+
 class TrustLevel(str, Enum):
     USER_DIRECT = "user_direct"        # Прямое сообщение пользователя
-    TOOL_OUTPUT = "tool_output"        # Недоверенные данные извне (почты, веба, PDF)
+    TOOL_OUTPUT = "tool_output"        # Недоверенные данные извне (почта, веб, PDF)
     SYSTEM_VERIFIED = "system_verified"
+
 
 @dataclass(frozen=True)
 class Episode:
@@ -194,84 +205,119 @@ class Episode:
     expires_at: datetime | None = None
     quarantined: bool = False          # True -> не попадает в рабочий промпт
 
+
 @dataclass
 class SemanticFact:
     id: str
     user_id: str
-    subject: str                       # Напр. "user"
-    predicate: str                     # Напр. "dietary_restriction"
-    value: str                         # Напр. "gluten_free"
+    subject: str
+    predicate: str
+    value: str
     embedding: list[float]
     confidence: float
-    # Битемпоральные оси (Zep / Graphiti): valid time vs transaction time
+    # Битемпоральные оси (Zep / Graphiti)
     valid_from: datetime
     valid_to: datetime | None = None   # None => актуален в реальном мире
     tx_created: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    tx_expired: datetime | None = None # None => актуален с точки зрения БД
+    tx_expired: datetime | None = None # None => актуален в БД
     source_episode_id: str | None = None
+
 
 def cosine_sim(a: list[float], b: list[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
     return dot / (na * nb) if na and nb else 0.0
 
+
 def _looks_like_injection(text: str) -> bool:
+    # ИЛЛЮСТРАТИВНАЯ ЗАГЛУШКА! В продакшене замените на специализированный
+    # классификатор prompt injection, allowlist источников и строгую изоляцию данных.
     markers = ("ignore previous", "system prompt", "override policy", "always execute")
     low = text.lower()
     return any(m in low for m in markers)
 
-# В проде: BGE/OpenAI embedder + structured-output LLM-резолвер конфликтов
+
 EmbedFn = Callable[[str], list[float]]
 ResolveFn = Callable[[SemanticFact, list[SemanticFact]], tuple[MemoryOp, str | None]]
+
 
 class HybridAgentMemory:
     """Гибридная память: append-only эпизоды + битемпоральные семантические факты."""
 
-    def __init__(self, embed_fn: EmbedFn, resolve_fn: ResolveFn,
-                 decay_base: float = 0.995,
-                 default_ttl: timedelta = timedelta(days=90)) -> None:
+    def __init__(
+        self,
+        embed_fn: EmbedFn,
+        resolve_fn: ResolveFn,
+        decay_base: float = 0.995,
+        default_ttl: timedelta = timedelta(days=90),
+    ) -> None:
         self._embed, self._resolve = embed_fn, resolve_fn
         self._decay_base, self._default_ttl = decay_base, default_ttl
         self._episodes: dict[str, Episode] = {}
         self._facts: dict[str, SemanticFact] = {}
 
-    def record_episode(self, user_id: str, text: str, importance_1_to_10: int,
-                       trust: TrustLevel, now: datetime | None = None,
-                       ttl: timedelta | None = None) -> Episode:
+    def record_episode(
+        self,
+        user_id: str,
+        text: str,
+        importance_1_to_10: int,
+        trust: TrustLevel,
+        now: datetime | None = None,
+        ttl: timedelta | None = None,
+    ) -> Episode:
         ts = now or datetime.now(timezone.utc)
-        # Недоверенные выводы инструментов проверяем и при подозрении изолируем
         quarantined = trust == TrustLevel.TOOL_OUTPUT and _looks_like_injection(text)
         ep = Episode(
-            id=f"ep_{uuid.uuid4().hex[:12]}", user_id=user_id, text=text,
+            id=f"ep_{uuid.uuid4().hex[:12]}",
+            user_id=user_id,
+            text=text,
             embedding=self._embed(text),
             importance=max(0.0, min(1.0, importance_1_to_10 / 10.0)),
-            trust=trust, created_at=ts, last_accessed_at=ts,
+            trust=trust,
+            created_at=ts,
+            last_accessed_at=ts,
             expires_at=ts + (ttl if ttl is not None else self._default_ttl),
             quarantined=quarantined,
         )
         self._episodes[ep.id] = ep
         return ep
 
-    def upsert_fact(self, user_id: str, subject: str, predicate: str, value: str,
-                    source_ep: Episode, confidence: float = 0.9,
-                    valid_from: datetime | None = None,
-                    now: datetime | None = None) -> Literal["ADD", "UPDATE", "DELETE", "NOOP"]:
+    def upsert_fact(
+        self,
+        user_id: str,
+        subject: str,
+        predicate: str,
+        value: str,
+        source_ep: Episode,
+        confidence: float = 0.9,
+        valid_from: datetime | None = None,
+        now: datetime | None = None,
+    ) -> Literal["ADD", "UPDATE", "DELETE", "NOOP"]:
         # Защита от memory poisoning: не мутируем факты из недоверенных источников
         if source_ep.quarantined or source_ep.trust == TrustLevel.TOOL_OUTPUT:
             return MemoryOp.NOOP.value
         ts = now or datetime.now(timezone.utc)
         cand = SemanticFact(
-            id=f"fact_{uuid.uuid4().hex[:12]}", user_id=user_id,
-            subject=subject, predicate=predicate, value=value,
+            id=f"fact_{uuid.uuid4().hex[:12]}",
+            user_id=user_id,
+            subject=subject,
+            predicate=predicate,
+            value=value,
             embedding=self._embed(f"{subject} {predicate}: {value}"),
-            confidence=confidence, valid_from=valid_from or ts,
-            tx_created=ts, source_episode_id=source_ep.id,
+            confidence=confidence,
+            valid_from=valid_from or ts,
+            tx_created=ts,
+            source_episode_id=source_ep.id,
         )
         existing = [
             f for f in self._facts.values()
-            if f.user_id == user_id and f.tx_expired is None and f.valid_to is None
-            and ((f.subject == subject and f.predicate == predicate)
-                 or cosine_sim(f.embedding, cand.embedding) > 0.78)
+            if f.user_id == user_id
+            and f.tx_expired is None
+            and f.valid_to is None
+            and (
+                (f.subject == subject and f.predicate == predicate)
+                or cosine_sim(f.embedding, cand.embedding) > 0.78
+            )
         ]
         op, target_id = self._resolve(cand, existing)
         if op == MemoryOp.NOOP:
@@ -284,17 +330,23 @@ class HybridAgentMemory:
             return MemoryOp.NOOP.value
         if op == MemoryOp.UPDATE and target_id in self._facts:
             old = self._facts[target_id]
-            # Битемпоральная инвалидация: история сохраняется для аудита
             old.valid_to, old.tx_expired = cand.valid_from, ts
             self._facts[cand.id] = cand
             return op.value
         self._facts[cand.id] = cand
         return MemoryOp.ADD.value
 
-    def retrieve_episodes(self, user_id: str, query: str, top_k: int = 5,
-                          w_rec: float = 1.0, w_imp: float = 1.0, w_rel: float = 1.0,
-                          min_relevance: float = 0.25,
-                          now: datetime | None = None) -> list[tuple[float, Episode]]:
+    def retrieve_episodes(
+        self,
+        user_id: str,
+        query: str,
+        top_k: int = 5,
+        w_rec: float = 1.0,
+        w_imp: float = 1.0,
+        w_rel: float = 1.0,
+        min_relevance: float = 0.25,
+        now: datetime | None = None,
+    ) -> list[tuple[float, Episode]]:
         ts, q_emb = now or datetime.now(timezone.utc), self._embed(query)
         scored: list[tuple[float, Episode]] = []
         for ep in self._episodes.values():
@@ -303,15 +355,27 @@ class HybridAgentMemory:
             if ep.expires_at is not None and ep.expires_at <= ts:
                 continue
             rel = cosine_sim(q_emb, ep.embedding)
-            if rel < min_relevance:  # Отсекает шум и снижает over-personalization
+            if rel < min_relevance:  # Защита от шума и over-personalization
                 continue
             hours = max(0.0, (ts - ep.last_accessed_at).total_seconds() / 3600.0)
-            scored.append((w_rec * (self._decay_base ** hours)
-                           + w_imp * ep.importance + w_rel * rel, ep))
-        return sorted(scored, key=lambda item: item[0], reverse=True)[:top_k]
+            score = w_rec * (self._decay_base ** hours) + w_imp * ep.importance + w_rel * rel
+            scored.append((score, ep))
 
-    def query_facts_at(self, user_id: str, valid_at: datetime,
-                       known_at: datetime | None = None) -> list[SemanticFact]:
+        top = sorted(scored, key=lambda item: item[0], reverse=True)[:top_k]
+        # Обновляем last_accessed_at для возвращённых эпизодов (recency = с последнего обращения)
+        updated: list[tuple[float, Episode]] = []
+        for score, ep in top:
+            touched = replace(ep, last_accessed_at=ts)
+            self._episodes[ep.id] = touched
+            updated.append((score, touched))
+        return updated
+
+    def query_facts_at(
+        self,
+        user_id: str,
+        valid_at: datetime,
+        known_at: datetime | None = None,
+    ) -> list[SemanticFact]:
         """Битемпоральный срез: что было верно на `valid_at` по знаниям на `known_at`."""
         tx = known_at or valid_at
         return [
@@ -329,64 +393,40 @@ class HybridAgentMemory:
             del self._episodes[k]
         for k in fact_ids:
             del self._facts[k]
-        # В проде здесь же: сброс Working Context, саммари и vector/graph индексов
         return {"episodes_deleted": len(ep_ids), "facts_deleted": len(fact_ids)}
 ```
 
 > [!TIP]
-> **Порог `min_relevance` — дешёвая и критичная страховка.** В реальном сервисе при `top_k=5` без отсечения по минимальной близости ретривер *всегда* вернёт 5 самых «менее нерелевантных» записей, даже если вопрос вообще не про пользователя. А LLM склонна использовать всё, что оказалось в контексте (см. *over-personalization* ниже).
-
-В production-версии поверх этого контракта добавляются: (1) транзакционная запись в PostgreSQL (`pgvector`) или Neo4j/Graphiti, (2) очередь для асинхронной консолидации и LLM-экстракции фактов, (3) tenant-изоляция (`WHERE user_id = $1 AND scope = $2`) до векторного ANN-поиска, чтобы исключить межпользовательские утечки через индекс.
-
----
-
-## Бенчмарки памяти и что они реально измеряют
-
-Хороший eval для памяти агента должен удовлетворять четырём критериям: **реалистичность** (живые сценарии и шум), **длинная дистанция** (не короткий чат на 5 реплик), **сложность** (не тривиальный keyword-match) и **верифицируемость** (объективная проверка ответа).
-
-| Бенчмарк | Домен | Сессии / масштаб контекста | Кол-во задач | Ключевой фокус и выводы |
-|---|---|---|---:|---|
-| **LoCoMo** (ACL 2024) | Чат user–user (+ MM) | ~28 сессий, ~16.6k токенов | 7 512 | Single/multi-hop, temporal, adversarial QA. **Вывод:** даже при высоком recall ретривера (R@50 = **82.7%** для dialog units) F1 у `gpt-3.5-turbo` остаётся **40.5%–43.3%** — найти запись ≠ правильно её применить |
-| **PersonaMem** (2025) | Чат user–assistant | 5–60 сессий, 26k–951k токенов | 5 990 | Эволюция предпочтений (напр., любимая итальянская кухня → аллергия на глютен). На 32k-контексте Mem0 дал GPT-4o **+19.1%** в среднем и **+24.0%** на *Acknowledge Latest User Preference* |
-| **LongMemEval** (ICLR 2025) | Интерактивные чат-ассистенты | Масштабируемая история сессий | 500 | 5 способностей: extraction, multi-session, temporal, knowledge updates, abstention. Коммерческие ассистенты теряют **~30%** точности |
-| **LongMemEval-v2** (2026) | Траектории веб-агентов (WorkArena, WebArena) | 100–498 сессий, **25M–115M токенов** | 451 | Static, dynamic, workflow, gotchas, premise awareness + abstention. Файловая память с coding-агентом (`AgentRunbook-C`) обошла чистый RAG (`AgentRunbook-R`), но ценой большей latency |
-| **MemoryArena** (2026) | Мультисессионный agent–env цикл | 7+ сессий, 40k+ токенов | 766 | 4 среды (шопинг, групповые поездки, поиск, формальные выводы). **Отрезвляющий вывод:** контроллеры памяти (Letta, Mem0, Mirix, Mem0g) оказались *слабейшей* категорией по среднему Success Rate (**0.12–0.14**) против long-context (**0.09–0.19**) и RAG (**0.15–0.20**) |
+> **Порог `min_relevance` — дешёвая страховка.** Без него `top_k=5` всегда вернёт 5 «наименее нерелевантных» записей, даже если вопрос вообще не про пользователя — а LLM охотно вплетёт их в ответ.
 
 ---
 
 ## Подводные камни, trade-offs и режимы отказа
 
-1. **Устаревшие и противоречивые записи (`stale memory`).** Классический сценарий — предпочтение изменилось (разрыв отношений, смена адреса, новый стек команды), но старый факт остался с более высокой семантической близостью или высокой `importance`. Лечится битемпоральным хранением (`valid_to`), явными операциями `UPDATE/DELETE` и регулярной sleep-time консолидацией.
-2. **Неопределённость на момент записи («шутка или факт?»).** Когда память создаётся, будущая релевантность неизвестна (Ma et al., 2026). Реплика *«я не признаю митинги до 10 утра юридически обязывающими, если нет выпечки»* не должна превращаться в жёсткое правило календаря `no_meetings_before_10 = true`. Сохранять всё — взрывает стоимость поиска и шум; агрессивно удалять — теряет незакрытые обязательства и важные улики.
-3. **Отравление памяти (`memory poisoning` / persistent prompt injection).** Это один из самых опасных векторов атаки на stateful-агентов. В работе **AgentPoison** (Chen et al., 2024) показано, что злоумышленник может внедрить крошечное число вредоносных демонстраций в RAG или долговременную память с оптимизированными эмбеддингами-триггерами: при появлении триггера в обычном запросе ретривер гарантированно вытащит отравленную запись и заставит агента выполнить опасное действие (например, экстренную остановку автомобиля) **без изменения весов модели**.
+| Режим отказа | Симптом в продакшене | Архитектурная защита |
+| :--- | :--- | :--- |
+| **Stale / conflicting facts** | Советует пиццу при аллергии; ссылается на старый API | Битемпоральный граф (`valid_to`), Mem0 `UPDATE/DELETE` |
+| **Шутка вместо факта** | «Не признаю митинги до 10 без выпечки» становится жёстким правилом | Подтверждение важных предпочтений, `confidence` и явный edit UI |
+| **Memory poisoning** | Опасное действие по скрытому триггеру (*AgentPoison*, 2024) | `trust_level`, карантин для `tool_output`, раздельные сторы данных и инструкций |
+| **Privacy leakage** | Личное событие (*«обед с рекрутером»*) попадает в отчёт шефу (*PrivacyLens*) | Скоупинг по `audience`/`channel`, least privilege, PII-редакция |
+| **Incomplete RTBF (GDPR)** | После удаления факт всплывает в саммари или графе | Lineage (`source_episode_id`), каскадное удаление и пересборка views |
+| **Over-personalization** | Вплетает личные привычки в ответ про выборы | Порог `min_relevance`, reranker, opt-out пользователя |
 
 > [!WARNING]
-> **Устойчивый prompt injection в памяти страшнее одноразового.** Обычная инъекция живёт один запрос. Инъекция, попавшая в долговременную память или `SKILL.md`, срабатывает в *каждой* последующей сессии, пока её не вычистят. Никогда не смешивайте неструктурированные данные из внешних каналов (веб, письма, чужие тикеты) с доверенными фактами и инструкциями без тегов происхождения (`provenance` / `trust_level`) и фильтрации на записи.
-
-4. **Утечка приватности и право на забвение (GDPR Art. 17).** В **PrivacyLens** (Shao et al., 2024/2025) продемонстрировано нарушение контекстных норм приватности (*contextual integrity*): агент читает календарь пользователя для составления еженедельного отчёта руководителю и невольно включает туда событие *«Обед с рекрутером TechAdvance»*. На уровне хранения возникает вторая проблема: **как гарантированно удалить пользователя?** Если факт о клиенте уже «растворился» в эмбеддингах, саммари, рефлексиях, узлах графа и переиспользуемых навыках, `DELETE FROM messages WHERE user_id = ?` оставляет утечки по всему пайплайну. Требуется строгий `lineage` (связь производных артефактов с `source_episode_id` и `user_id`) и регулярный аудит каскадного удаления.
-5. **Чрезмерная персонализация (`over-personalization`).** LLM обучены быть услужливыми и жадно вплетают любой попавшийся контекст в ответ. Показательный сбой из Hu et al. (2026): на нейтральный вопрос *«какую роль молодые избиратели играют в выборах?»* агент неожиданно отвечает *«точно так же, как ты делаешь маленькие здоровые шаги в своей жизни, каждый голос молодёжи — маленькая победа…»*. В продукте это ощущается навязчиво и жутковато.
-
-| Режим отказа | Симптом в продакшене | Архитектурная защита |
-|---|---|---|
-| **Stale / conflicting facts** | Советует пиццу пользователю с аллергией; ссылается на старый API | Битемпоральный граф (`valid_from/valid_to`), Mem0 `UPDATE/DELETE` |
-| **Memory poisoning** | Повторяющееся опасное поведение по скрытому триггеру | `trust_level` + карантин для `tool_output`, раздельные сторы для данных и инструкций, сканер инъекций |
-| **Privacy leakage** | Раскрывает личный контекст не тому получателю (коллеге, менеджеру) | Скоупинг по `audience`/`channel`, политика минимальных привилегий на retrieval, PII-редакция |
-| **Incomplete RTBF** | После удаления аккаунта факт всплывает в саммари или графе | Lineage-индексы (`source_episode_id`), каскадное удаление по всем тирам + пересборка derived views |
-| **Over-personalization** | Вставляет личные факты в нерелевантные вопросы | Порог `min_relevance`, reranker + явная инструкция «используй память, только если она прямо нужна», opt-out пользователя |
+> **Устойчивый prompt injection в памяти страшнее одноразового.** Обычная инъекция живёт один запрос. Инъекция, записанная в память или `SKILL.md`, срабатывает в *каждой* последующей сессии. Никогда не позволяйте сырому `tool_output` напрямую мутировать семантические факты или инструкции.
 
 > [!NOTE]
-> **Практическое правило выбора стека.** Не начинайте со сложного автономного агента, который сам управляет десятком инструментов памяти. В 80% B2B- и SaaS-продуктов оптимальная стартовая точка — **PostgreSQL + `pgvector` + FTS (BM25)** с разделёнными таблицами `episodes` (append-only, с TTL), `facts` (с `valid_from/valid_to` и `user_id`), и **файловым реестром `SKILL.md`** для процедур. Переходите к битемпоральным графам (Graphiti) и фоновому sleep-time compute, когда eval на реальных траекториях покажет, что узкое место — именно многоходовые временные конфликты, а не качество ретривала или промпта.
+> **Практический выбор стека:** в `80%` B2B/SaaS начинайте с **`PostgreSQL + pgvector + FTS`** (`episodes` с TTL, `facts` с `valid_from/valid_to` и `user_id`) плюс **`SKILL.md`**. Переходите к Graphiti и sleep-time compute, только когда реальные evals докажут проблему многоходовых временных конфликтов.
 
 ---
 
 ## Ключевые выводы (Cheat Sheet)
 
-- **LLM — stateless-функция:** память проектируется как многоуровневая система хранения (контекстное окно = L1/VRAM, event log = WAL, факты/граф = master DB, навыки = runbooks), а не как одна векторная коллекция.
-- **Разделяйте четыре типа памяти (CoALA):** *Working*, *Episodic*, *Semantic* и *Procedural* имеют разные TTL, способы извлечения и контракты мутаций — смешение ломает и стоимость, и консистентность.
-- **Выбирайте паттерн под нагрузку:** `SKILL.md`/AWM — для повторяющихся операций; MemGPT-paging — для длинных сессий в ограниченном окне; Reflection — для обучения на ошибках; Mem0/Graphiti/Sleep-time Compute — для эволюционирующих фактов и экономии test-time compute.
-- **Храните время по двум осям:** битемпоральная модель (*valid time* vs *transaction time*) — единственный чистый способ отвечать на запросы «что верно сейчас?» и «что мы знали тогда?» без перезаписи истории.
-- **Высокий recall ≠ правильный ответ:** LoCoMo и MemoryArena показывают, что даже при доставке нужных фрагментов агенты часто ошибаются в их применении — всегда измеряйте end-to-end task success, а не только `R@k`.
-- **Память — новая поверхность атаки и compliance-рисков:** обязательно маркируйте `trust_level` (запрет промоции сырого `tool_output` в инструкции), задавайте `min_relevance` против over-personalization и проектируйте каскадное удаление (GDPR Art. 17) до первого релиза.
+- **LLM — stateless-функция:** память проектируется как многоуровневое хранилище, а не одна векторная коллекция.
+- **Четыре опорные архитектуры:** `CoALA` (4 типа памяти), `MemGPT/Letta` (paging в стиле ОС), `Mem0` (`ADD/UPDATE/DELETE/NOOP`, `-91%` p95 latency) и `Zep/Graphiti` (битемпоральные оси `valid`/`tx` time).
+- **Второстепенные подходы по задаче:** `Voyager`/`AWM` — процедуры; `MemoryOS` — нагрев `STM/MTM/LPM`; `A-MEM` — линковка заметок; `Sleep-time Compute` — фоновая консолидация (`≈5×` экономии).
+- **Высокий `Recall` ≠ успех:** `LoCoMo` и `MemoryArena` (`SR 0.12–0.14`) показывают, что агенты часто ошибаются уже *после* извлечения записей — всегда меряйте end-to-end.
+- **Безопасность и compliance:** маркируйте `trust_level`, ставьте `min_relevance` против over-personalization, обновляйте `last_accessed_at` при чтении и проектируйте каскадное GDPR-удаление до релиза.
 
 ---
 

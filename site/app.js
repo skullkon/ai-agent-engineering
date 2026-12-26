@@ -11,13 +11,29 @@
     notes: 'learn_book_notes_v2',
     quiz: 'learn_book_quiz_v2',
     collapsedParts: 'learn_book_parts_v2',
+    exp: 'learn_book_exp_v1',
   };
 
-  const CHAPTERS = Array.isArray(window.BOOK_CHAPTERS) ? window.BOOK_CHAPTERS : [];
+  const STABLE_CHAPTERS = Array.isArray(window.BOOK_CHAPTERS) ? window.BOOK_CHAPTERS : [];
+  const EXP_BUNDLE = window.BOOK_EXPERIMENTAL || { count: 0, changelog: { summary: '', entries: [] }, chapters: {} };
+  const EXP_CHAPTERS_MAP = EXP_BUNDLE.chapters || {};
   const INTERACTIVE = window.BOOK_INTERACTIVE || { TRACKS: [], SEARCH_SUGGESTIONS: [], LABS: {}, SELF_CHECKS: {} };
   const TRACKS = INTERACTIVE.TRACKS.length
     ? INTERACTIVE.TRACKS
     : [{ id: 'all', label: 'Все', title: 'Все главы', chapters: null }];
+
+  function hasExpChapter(slug) {
+    return Object.prototype.hasOwnProperty.call(EXP_CHAPTERS_MAP, slug);
+  }
+
+  function getActiveChapters() {
+    if (!experimentalMode) return STABLE_CHAPTERS;
+    return STABLE_CHAPTERS.map(ch => hasExpChapter(ch.slug) ? EXP_CHAPTERS_MAP[ch.slug] : ch);
+  }
+
+  function getExpCount() {
+    return Object.keys(EXP_CHAPTERS_MAP).length;
+  }
 
   // Authored uniform-stroke inline SVGs (no Unicode glyphs or emoji)
   const SVG = {
@@ -71,12 +87,19 @@
   let quizMap = readJson(STORAGE.quiz, {});
   let collapsedParts = new Set(Array.isArray(readJson(STORAGE.collapsedParts, [])) ? readJson(STORAGE.collapsedParts, []) : []);
 
+  const urlExp = new URLSearchParams(location.search).get('exp');
+  let experimentalMode = urlExp === '1'
+    ? true
+    : (urlExp === '0' ? false : readStr(STORAGE.exp, '0') === '1');
+
   let scrollObserver = null;
   let mermaidCounter = 0;
   let searchSelectedIndex = -1;
   let searchItemsCache = [];
   let toastTimer = null;
   let lastTriggerEl = null;
+  let lbZoom = 1;
+  let lbBaseWidth = 0;
 
   // DOM references
   const $sidebar = document.getElementById('sidebar');
@@ -130,6 +153,15 @@
   const $themeLabel = document.getElementById('theme-label');
 
   const $searchOpenBtn = document.getElementById('search-open-btn');
+  const $expToggle = document.getElementById('exp-toggle');
+  const $expBanner = document.getElementById('exp-banner');
+  const $expBannerTitle = document.getElementById('exp-banner-title');
+  const $expBannerDesc = document.getElementById('exp-banner-desc');
+  const $expChangelogBtn = document.getElementById('exp-changelog-btn');
+  const $expExitBtn = document.getElementById('exp-exit-btn');
+  const $expDialog = document.getElementById('exp-dialog');
+  const $expDialogClose = document.getElementById('exp-dialog-close');
+  const $expDialogBody = document.getElementById('exp-dialog-body');
   const $searchDialog = document.getElementById('search-dialog');
   const $searchCloseBtn = document.getElementById('search-close-btn');
   const $searchInput = document.getElementById('search-input');
@@ -139,6 +171,10 @@
   const $lightboxCaption = document.getElementById('lightbox-caption');
   const $lightboxClose = document.getElementById('lightbox-close');
   const $lightboxBody = document.getElementById('lightbox-body');
+  const $lbZoomIn = document.getElementById('lb-zoom-in');
+  const $lbZoomOut = document.getElementById('lb-zoom-out');
+  const $lbZoomReset = document.getElementById('lb-zoom-reset');
+  const $lbZoomVal = document.getElementById('lb-zoom-val');
   const $toast = document.getElementById('status-toast');
 
   function showToast(msg) {
@@ -157,10 +193,82 @@
   }
 
   function getVisibleChapters() {
+    const all = getActiveChapters();
     const tr = getActiveTrack();
-    if (!tr.chapters) return CHAPTERS;
+    if (!tr.chapters) return all;
     const set = new Set(tr.chapters);
-    return CHAPTERS.filter(c => set.has(c.id));
+    return all.filter(c => set.has(c.id));
+  }
+
+  function updateExperimentalUI() {
+    const expCount = getExpCount();
+    $expToggle.setAttribute('aria-pressed', String(experimentalMode));
+    $expToggle.title = experimentalMode
+      ? 'Выключить Experimental и вернуться к стабильной версии'
+      : `Включить Experimental (${expCount} черновых глав)`;
+
+    if (experimentalMode) {
+      $expBanner.hidden = false;
+      const version = EXP_BUNDLE.changelog && EXP_BUNDLE.changelog.version ? ` (${EXP_BUNDLE.changelog.version})` : '';
+      $expBannerTitle.textContent = `Experimental${version}: черновая редакция`;
+      $expBannerDesc.textContent = expCount > 0
+        ? `Активно обновлённых глав: ${expCount}. Стабильная версия не изменена и не опубликована на GitHub.`
+        : 'Черновых глав пока нет. Показывается стабильная версия.';
+    } else {
+      $expBanner.hidden = true;
+    }
+  }
+
+  function setExperimentalMode(next) {
+    experimentalMode = !!next;
+    writeStr(STORAGE.exp, experimentalMode ? '1' : '0');
+    updateExperimentalUI();
+    buildSidebar();
+    if (currentChapter) showChapter(currentChapter.slug);
+    showToast(experimentalMode ? 'Включён режим Experimental' : 'Включена стабильная версия');
+  }
+
+  function openExpDialog(trigger) {
+    lastTriggerEl = trigger || document.activeElement;
+    const log = EXP_BUNDLE.changelog || {};
+    const entries = Array.isArray(log.entries) ? log.entries : [];
+    let html = '';
+    if (log.summary) {
+      html += `<div class="exp-summary-box">${escapeHtml(log.summary)}</div>`;
+    }
+    if (entries.length === 0) {
+      html += '<div class="state-box"><p class="state-title">Журнал изменений пуст</p><p class="state-desc">Когда появятся экспериментальные правки, они отобразятся здесь.</p></div>';
+    } else {
+      for (const e of entries) {
+        const bullets = Array.isArray(e.changes)
+          ? e.changes.map(c => `<li>${escapeHtml(c)}</li>`).join('')
+          : '';
+        html += `
+          <div class="exp-entry">
+            <div class="exp-entry-head">
+              <a href="#${escapeHtml(e.slug)}" class="exp-entry-link" data-exp-jump="${escapeHtml(e.slug)}">${escapeHtml(e.title || e.slug)}</a>
+            </div>
+            <ul>${bullets}</ul>
+          </div>
+        `;
+      }
+    }
+    $expDialogBody.innerHTML = html;
+    $expDialogBody.querySelectorAll('[data-exp-jump]').forEach(a => {
+      a.addEventListener('click', () => {
+        if ($expDialog.open) $expDialog.close();
+      });
+    });
+    if (typeof $expDialog.showModal === 'function') {
+      if (!$expDialog.open) $expDialog.showModal();
+    } else {
+      $expDialog.setAttribute('open', '');
+    }
+  }
+
+  function closeExpDialog() {
+    if ($expDialog.open) $expDialog.close();
+    if (lastTriggerEl && typeof lastTriggerEl.focus === 'function') lastTriggerEl.focus();
   }
 
   // ===================================================================
@@ -196,7 +304,8 @@
         startOnLoad: false,
         theme: theme === 'dark' ? 'dark' : 'neutral',
         securityLevel: 'loose',
-        flowchart: { useMaxWidth: true, htmlLabels: true },
+        flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+        themeVariables: { fontSize: '14px', fontFamily: '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif' },
         fontFamily: '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif',
       });
     }
@@ -375,6 +484,13 @@
 
         a.appendChild(num);
         a.appendChild(txt);
+        if (experimentalMode && hasExpChapter(ch.slug)) {
+          const badge = document.createElement('span');
+          badge.className = 'nav-exp-tag';
+          badge.textContent = 'exp';
+          badge.title = 'Экспериментальная редакция';
+          a.appendChild(badge);
+        }
         if (readSet.has(ch.slug)) a.insertAdjacentHTML('beforeend', SVG.check);
         a.addEventListener('click', () => closeMobileSidebar());
         list.appendChild(a);
@@ -422,6 +538,9 @@
       const idx = mathPlaceholders.push({ tex: tex.trim(), display: false }) - 1;
       return `${pre}@@MATH_${idx}@@`;
     });
+
+    // Escape isolated single tildes (~) in prose before restoring code blocks so "~3 MB ... ~1000" never becomes <del> strikethrough
+    md = md.replace(/(?<!~)~(?!~)/g, '&#126;');
 
     md = md.replace(/@@CODEBLOCK_(\d+)@@/g, (_, i) => codePlaceholders[Number(i)]);
     md = md.replace(/@@INLINECODE_(\d+)@@/g, (_, i) => codePlaceholders[Number(i)]);
@@ -510,12 +629,15 @@
         zoomBtn.setAttribute('aria-label', 'Увеличить диаграмму');
         zoomBtn.innerHTML = `${SVG.zoom}<span>Увеличить</span>`;
         zoomBtn.addEventListener('click', () => {
-          const svg = wrap.querySelector('svg');
-          if (svg) openLightbox(svg.cloneNode(true), 'Диаграмма', true, zoomBtn);
+          openMermaidLightbox(src, 'Диаграмма', zoomBtn);
         });
 
         const canvas = document.createElement('div');
         canvas.className = 'mermaid-canvas';
+        canvas.title = 'Нажмите, чтобы открыть схему в крупном масштабе';
+        canvas.addEventListener('click', () => {
+          openMermaidLightbox(src, 'Диаграмма', zoomBtn);
+        });
         wrap.appendChild(zoomBtn);
         wrap.appendChild(canvas);
         pre.replaceWith(wrap);
@@ -554,6 +676,23 @@
       header.appendChild(copyBtn);
       wrap.appendChild(header);
       wrap.appendChild(pre);
+
+      // Collapse very tall code listings (> 55 lines) so prose stays scannable
+      const lineCount = (codeEl.textContent || '').split('\n').length;
+      if (lineCount > 55) {
+        wrap.classList.add('is-long', 'is-collapsed');
+        const expandBtn = document.createElement('button');
+        expandBtn.type = 'button';
+        expandBtn.className = 'code-expand-btn';
+        expandBtn.textContent = `Показать полный код (${lineCount} строк)`;
+        expandBtn.addEventListener('click', () => {
+          const collapsed = wrap.classList.toggle('is-collapsed');
+          expandBtn.textContent = collapsed
+            ? `Показать полный код (${lineCount} строк)`
+            : 'Свернуть код';
+        });
+        wrap.appendChild(expandBtn);
+      }
     });
 
     // Enhance chapter illustrations with intrinsic aspect-ratio and accessible zoom button
@@ -575,10 +714,11 @@
       zoomBtn.setAttribute('aria-label', `Увеличить иллюстрацию: ${img.alt || 'схема'}`);
       zoomBtn.innerHTML = `${SVG.zoom}<span>Увеличить</span>`;
       zoomBtn.addEventListener('click', () => {
-        const clone = document.createElement('img');
-        clone.src = img.src;
-        clone.alt = img.alt || '';
-        openLightbox(clone, img.alt || 'Иллюстрация', false, zoomBtn);
+        openImageLightbox(img.src, img.alt || 'Иллюстрация', zoomBtn);
+      });
+      img.title = 'Нажмите, чтобы открыть иллюстрацию в крупном масштабе';
+      img.addEventListener('click', () => {
+        openImageLightbox(img.src, img.alt || 'Иллюстрация', zoomBtn);
       });
 
       parentP.parentNode.insertBefore(fig, parentP);
@@ -720,7 +860,7 @@
   }
 
   function exportAllNotes() {
-    const entries = CHAPTERS
+    const entries = STABLE_CHAPTERS
       .map(ch => ({ ch, text: String(notesMap[ch.slug] || '').trim() }))
       .filter(e => e.text.length > 0);
     if (entries.length === 0) return;
@@ -806,9 +946,10 @@
 
   function updatePager() {
     if (!currentChapter) return;
+    const allChapters = getActiveChapters();
     const list = getVisibleChapters();
     const inTrack = list.findIndex(c => c.slug === currentChapter.slug);
-    const activeList = inTrack >= 0 ? list : CHAPTERS;
+    const activeList = inTrack >= 0 ? list : allChapters;
     const idx = activeList.findIndex(c => c.slug === currentChapter.slug);
     const prev = idx > 0 ? activeList[idx - 1] : null;
     const next = idx >= 0 && idx < activeList.length - 1 ? activeList[idx + 1] : null;
@@ -816,7 +957,7 @@
     const tr = getActiveTrack();
     $footerTrackHint.textContent = inTrack >= 0 && tr.id !== 'all'
       ? `Навигация по маршруту «${tr.label}»`
-      : `Глава ${currentChapter.number + 1} из ${CHAPTERS.length}`;
+      : `Глава ${currentChapter.number + 1} из ${allChapters.length}`;
 
     if (prev) {
       $pagerPrev.hidden = false;
@@ -836,7 +977,8 @@
   }
 
   function showChapter(slug) {
-    if (CHAPTERS.length === 0) {
+    const allChapters = getActiveChapters();
+    if (allChapters.length === 0) {
       $article.innerHTML = `
         <div class="state-box is-error" role="alert">
           <p class="state-title">Главы учебника не найдены</p>
@@ -851,11 +993,12 @@
       return;
     }
 
-    const idx = CHAPTERS.findIndex(c => c.slug === slug);
-    const ch = idx >= 0 ? CHAPTERS[idx] : CHAPTERS[0];
+    const idx = allChapters.findIndex(c => c.slug === slug);
+    const ch = idx >= 0 ? allChapters[idx] : allChapters[0];
     currentChapter = ch;
+    const isExp = experimentalMode && hasExpChapter(ch.slug);
 
-    document.title = `${ch.title} | AI & Agent Engineering`;
+    document.title = `${isExp ? '[EXP] ' : ''}${ch.title} | AI & Agent Engineering`;
     $breadcrumbPart.textContent = ch.partLabel;
     $breadcrumbChapter.textContent = ch.title.replace(/^Глава\s+\d+\.\s*/i, '');
 
@@ -973,8 +1116,9 @@
 
     const qLower = q.toLowerCase();
     const hits = [];
+    const searchChapters = getActiveChapters();
 
-    for (const ch of CHAPTERS) {
+    for (const ch of searchChapters) {
       const plain = ch.markdown
         .replace(/```[\s\S]*?```/g, ' ')
         .replace(/[#*_`>\[\]()]/g, ' ')
@@ -1033,25 +1177,97 @@
   }
 
   // ===================================================================
-  // Zoom Lightbox (<dialog>)
+  // Zoom Lightbox (<dialog>) with fresh Mermaid render & zoom controls
   // ===================================================================
 
-  function openLightbox(el, caption, isMermaid, trigger) {
+  function applyLightboxZoom(nextZoom) {
+    lbZoom = Math.min(3.5, Math.max(0.5, Math.round(nextZoom * 100) / 100));
+    $lbZoomVal.textContent = `${Math.round(lbZoom * 100)}%`;
+    const target = $lightboxBody.querySelector('.lightbox-stage > svg, .lightbox-stage > img');
+    if (!target || lbBaseWidth <= 0) return;
+    target.style.width = `${Math.round(lbBaseWidth * lbZoom)}px`;
+    target.style.height = 'auto';
+  }
+
+  function prepareLightboxStage(caption, isMermaid, trigger) {
     lastTriggerEl = trigger || document.activeElement;
     $lightboxCaption.textContent = caption;
     $lightboxBody.innerHTML = '';
     $lightboxBody.classList.toggle('is-mermaid', !!isMermaid);
-    $lightboxBody.appendChild(el);
+    const stage = document.createElement('div');
+    stage.className = 'lightbox-stage';
+    $lightboxBody.appendChild(stage);
+    lbZoom = 1;
+    $lbZoomVal.textContent = '100%';
     if (typeof $lightboxDialog.showModal === 'function') {
       if (!$lightboxDialog.open) $lightboxDialog.showModal();
     } else {
       $lightboxDialog.setAttribute('open', '');
+    }
+    return stage;
+  }
+
+  function openImageLightbox(src, caption, trigger) {
+    const stage = prepareLightboxStage(caption, false, trigger);
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = caption;
+    stage.appendChild(img);
+
+    const maxFit = Math.max(320, $lightboxBody.clientWidth - 48);
+    const fitWidth = () => {
+      const nat = img.naturalWidth || maxFit;
+      lbBaseWidth = Math.min(nat, maxFit);
+      applyLightboxZoom(1);
+    };
+    if (img.complete) fitWidth();
+    else img.addEventListener('load', fitWidth, { once: true });
+  }
+
+  async function openMermaidLightbox(src, caption, trigger) {
+    const stage = prepareLightboxStage(caption, true, trigger);
+    if (!window.mermaid) {
+      stage.innerHTML = `<pre>${escapeHtml(src)}</pre>`;
+      return;
+    }
+    const id = `mmd-lb-${++mermaidCounter}`;
+    try {
+      const { svg } = await window.mermaid.render(id, src);
+      stage.innerHTML = svg;
+      const svgEl = stage.querySelector('svg');
+      if (svgEl) {
+        svgEl.removeAttribute('style');
+        svgEl.style.maxWidth = 'none';
+        let natW = 900;
+        const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+        if (vb && vb.width > 0) {
+          natW = vb.width;
+        } else {
+          const rect = svgEl.getBoundingClientRect();
+          if (rect.width > 0) natW = rect.width;
+        }
+        const fitMax = Math.max(480, Math.min(1180, $lightboxBody.clientWidth - 48));
+        lbBaseWidth = Math.max(fitMax * 0.85, Math.min(natW * 1.15, fitMax));
+        // For very tall narrow diagrams, cap height nicely by scaling base width down
+        if (vb && vb.width > 0 && vb.height > 0) {
+          const maxH = Math.max(420, window.innerHeight * 0.72);
+          const ratio = vb.height / vb.width;
+          if (lbBaseWidth * ratio > maxH) {
+            lbBaseWidth = Math.max(320, maxH / ratio);
+          }
+        }
+        applyLightboxZoom(1);
+      }
+    } catch (err) {
+      stage.innerHTML = `<div class="state-box is-error"><p class="state-title">Ошибка рендера схемы</p><p class="state-desc">${escapeHtml(String(err.message || err))}</p></div>`;
     }
   }
 
   function closeLightbox() {
     if ($lightboxDialog.open) $lightboxDialog.close();
     $lightboxBody.innerHTML = '';
+    lbZoom = 1;
+    lbBaseWidth = 0;
     if (lastTriggerEl && typeof lastTriggerEl.focus === 'function') lastTriggerEl.focus();
   }
 
@@ -1061,6 +1277,7 @@
 
   function init() {
     initPreferences();
+    updateExperimentalUI();
     buildTrackPills();
     buildSidebar();
     updateNotesBadge();
@@ -1068,6 +1285,12 @@
     $sidebarToggle.addEventListener('click', toggleSidebar);
     $sidebarClose.addEventListener('click', closeMobileSidebar);
     $backdrop.addEventListener('click', closeMobileSidebar);
+
+    $expToggle.addEventListener('click', () => setExperimentalMode(!experimentalMode));
+    $expExitBtn.addEventListener('click', () => setExperimentalMode(false));
+    $expChangelogBtn.addEventListener('click', () => openExpDialog($expChangelogBtn));
+    $expDialogClose.addEventListener('click', closeExpDialog);
+    $expDialog.addEventListener('click', e => { if (e.target === $expDialog) closeExpDialog(); });
 
     $themeToggle.addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -1145,17 +1368,26 @@
 
     // Lightbox dialog
     $lightboxClose.addEventListener('click', closeLightbox);
+    $lbZoomIn.addEventListener('click', () => applyLightboxZoom(lbZoom + 0.25));
+    $lbZoomOut.addEventListener('click', () => applyLightboxZoom(lbZoom - 0.25));
+    $lbZoomReset.addEventListener('click', () => applyLightboxZoom(1));
     $lightboxDialog.addEventListener('click', e => { if (e.target === $lightboxDialog) closeLightbox(); });
 
     // Scroll progress
     window.addEventListener('scroll', updateScrollProgress, { passive: true });
     window.addEventListener('hashchange', () => {
       const slug = location.hash.replace(/^#/, '');
-      if (slug && CHAPTERS.some(c => c.slug === slug)) showChapter(slug);
+      if (slug && STABLE_CHAPTERS.some(c => c.slug === slug)) showChapter(slug);
     });
 
     // Keyboard shortcuts
     document.addEventListener('keydown', e => {
+      if ($lightboxDialog.open) {
+        if (e.key === '+' || e.key === '=') { e.preventDefault(); applyLightboxZoom(lbZoom + 0.25); }
+        else if (e.key === '-') { e.preventDefault(); applyLightboxZoom(lbZoom - 0.25); }
+        else if (e.key === '0') { e.preventDefault(); applyLightboxZoom(1); }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         openSearchDialog(document.activeElement);
@@ -1176,7 +1408,7 @@
         return;
       }
       if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-      if ($searchDialog.open || $lightboxDialog.open) return;
+      if ($searchDialog.open || $lightboxDialog.open || $expDialog.open) return;
 
       if (e.key === '/') {
         e.preventDefault();
@@ -1191,13 +1423,24 @@
       }
     });
 
-    // Set initial sidebar aria state
-    if (isMobileViewport()) {
-      $sidebarToggle.setAttribute('aria-expanded', 'false');
+    // Set initial sidebar aria state and keep synced on viewport resize
+    const mobileMql = window.matchMedia('(max-width: 860px)');
+    const syncViewportSidebar = () => {
+      if (mobileMql.matches) {
+        closeMobileSidebar();
+      } else {
+        $sidebar.classList.remove('mobile-open');
+        $backdrop.classList.remove('open');
+        $sidebarToggle.setAttribute('aria-expanded', String(!document.body.classList.contains('sidebar-collapsed') && !document.body.classList.contains('focus-mode')));
+      }
+    };
+    if (typeof mobileMql.addEventListener === 'function') {
+      mobileMql.addEventListener('change', syncViewportSidebar);
     }
+    syncViewportSidebar();
 
     const initialSlug = location.hash.replace(/^#/, '');
-    showChapter(initialSlug || (CHAPTERS[0] && CHAPTERS[0].slug) || '');
+    showChapter(initialSlug || (STABLE_CHAPTERS[0] && STABLE_CHAPTERS[0].slug) || '');
   }
 
   init();
