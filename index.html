@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI &amp; Agent Engineering: Учебник для Senior Backend</title>
-  <meta name="description" content="Интерактивный учебник по LLM, AI-агентам и AI-native разработке для Senior Backend на базе курсов Stanford CS336, CS329Z и CS146S.">
+  <meta name="description" content="Интерактивный учебник по LLM и AI-агентам в трёх уровнях глубины: Новичкам (9 глав без кода), Практик (12 глубоких глав без кода) и Senior (20 инженерных глав).">
   <meta property="og:type" content="website">
   <meta property="og:title" content="AI &amp; Agent Engineering: Учебник для Senior Backend">
-  <meta property="og:description" content="20 глав, 4 интерактивные лаборатории, 38 вопросов самопроверки и 41 схема на базе Stanford CS336, CS329Z и CS146S.">
+  <meta property="og:description" content="Интерактивный учебник по LLM и AI-агентам в трёх уровнях глубины: Новичкам (9 глав без кода), Практик (12 глубоких глав без кода) и Senior (20 инженерных глав).">
   <meta property="og:url" content="https://skullkon.github.io/ai-agent-engineering/">
   <meta property="og:image" content="https://skullkon.github.io/ai-agent-engineering/assets/images/00-hero-stack.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI &amp; Agent Engineering: Учебник для Senior Backend">
-  <meta name="twitter:description" content="Интерактивный учебник по LLM, AI-агентам и AI-native разработке на базе Stanford CS336, CS329Z и CS146S.">
+  <meta name="twitter:description" content="Интерактивный учебник по LLM и AI-агентам в трёх уровнях глубины: Новичкам (9 глав без кода), Практик (12 глубоких глав без кода) и Senior (20 инженерных глав).">
   <meta name="twitter:image" content="https://skullkon.github.io/ai-agent-engineering/assets/images/00-hero-stack.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="site/vendor/katex.min.css">
@@ -40,6 +40,12 @@
     </div>
 
     <div class="topbar-right">
+      <div class="level-switch level-switch-desktop" role="group" aria-label="Уровень изложения">
+        <button type="button" class="level-btn" data-level-btn="beginner" aria-pressed="false">Новичкам</button>
+        <button type="button" class="level-btn" data-level-btn="practitioner" aria-pressed="false">Практик</button>
+        <button type="button" class="level-btn" data-level-btn="senior" aria-pressed="true">Senior</button>
+      </div>
+
       <button type="button" class="topbar-btn" id="search-open-btn" aria-label="Поиск по учебнику">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7"></circle>
@@ -112,10 +118,10 @@
     <!-- Left Navigation Drawer -->
     <aside class="sidebar" id="sidebar" aria-label="Навигация по учебнику">
       <div class="sidebar-head">
-        <a href="#00-roadmap" class="brand">
-          <span class="brand-colophon">CS336 · CS329Z · CS146S</span>
+        <a href="#00-roadmap" class="brand" id="sidebar-brand-link">
+          <span class="brand-colophon" id="brand-colophon">CS336 · CS329Z · CS146S</span>
           <span class="brand-title">AI &amp; Agent Engineering</span>
-          <span class="brand-sub">Учебник для Senior Backend</span>
+          <span class="brand-sub" id="brand-sub">Учебник для Senior Backend</span>
         </a>
         <button type="button" class="icon-control mobile-only" id="sidebar-close" aria-label="Закрыть оглавление">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
@@ -125,7 +131,15 @@
         </button>
       </div>
 
-      <div class="track-section">
+      <div class="sidebar-level-wrap">
+        <div class="level-switch level-switch-sidebar" role="group" aria-label="Уровень изложения">
+          <button type="button" class="level-btn" data-level-btn="beginner" aria-pressed="false">Новичкам</button>
+          <button type="button" class="level-btn" data-level-btn="practitioner" aria-pressed="false">Практик</button>
+          <button type="button" class="level-btn" data-level-btn="senior" aria-pressed="true">Senior</button>
+        </div>
+      </div>
+
+      <div class="track-section" id="track-section">
         <div class="track-label">Маршрут чтения</div>
         <div class="track-pills" id="track-pills" role="group" aria-label="Фильтр маршрута чтения"></div>
       </div>
@@ -161,6 +175,16 @@
     <main class="main-area" id="main-area">
       <div class="reader-layout">
         <div class="reading-column">
+          <div class="beginner-banner" id="beginner-banner" role="region" aria-label="Выбор уровня учебника" hidden>
+            <div class="exp-banner-text">
+              <strong id="level-banner-title">Версия «Новичкам»</strong>
+              <span id="level-banner-desc">9 глав простым языком без кода и формул. Хочется больше глубины? Попробуйте «Практик» или Senior.</span>
+            </div>
+            <div class="exp-banner-actions">
+              <button type="button" class="beginner-action-btn" id="beginner-to-senior-btn">Переключить на Senior</button>
+            </div>
+          </div>
+
           <div class="exp-banner" id="exp-banner" role="region" aria-label="Режим экспериментальной версии" hidden>
             <div class="exp-banner-text">
               <strong id="exp-banner-title">Experimental: черновая редакция</strong>
@@ -350,6 +374,8 @@
   <script src="site/vendor/mermaid.min.js"></script>
   <script src="site/chapters-data.js"></script>
   <script src="site/experimental-data.js"></script>
+  <script src="site/beginner-data.js"></script>
+  <script src="site/practitioner-data.js"></script>
   <script src="site/interactive-labs.js"></script>
   <script src="site/app.js"></script>
 </body>

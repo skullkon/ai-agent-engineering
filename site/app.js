@@ -12,9 +12,14 @@
     quiz: 'learn_book_quiz_v2',
     collapsedParts: 'learn_book_parts_v2',
     exp: 'learn_book_exp_v1',
+    level: 'learn_book_level_v1',
   };
 
   const STABLE_CHAPTERS = Array.isArray(window.BOOK_CHAPTERS) ? window.BOOK_CHAPTERS : [];
+  const BEGINNER_CHAPTERS = Array.isArray(window.BOOK_BEGINNER_CHAPTERS) ? window.BOOK_BEGINNER_CHAPTERS : [];
+  const PRACTITIONER_CHAPTERS = Array.isArray(window.BOOK_PRACTITIONER_CHAPTERS) ? window.BOOK_PRACTITIONER_CHAPTERS : [];
+  const BEGINNER_SEARCH_SUGGESTIONS = ['токен', 'галлюцинации', 'рабочий стол', 'RAG', 'MCP', 'бриф', 'безопасность', 'вкус'];
+  const PRACTITIONER_SEARCH_SUGGESTIONS = ['внимание', 'кэш', 'конвейер', 'RAG', 'MCP', 'контекст', 'evals', 'безопасность'];
   const EXP_BUNDLE = window.BOOK_EXPERIMENTAL || { count: 0, changelog: { summary: '', entries: [] }, chapters: {} };
   const EXP_CHAPTERS_MAP = EXP_BUNDLE.chapters || {};
   const INTERACTIVE = window.BOOK_INTERACTIVE || { TRACKS: [], SEARCH_SUGGESTIONS: [], LABS: {}, SELF_CHECKS: {} };
@@ -27,8 +32,17 @@
   }
 
   function getActiveChapters() {
+    if (activeLevel === 'beginner') return BEGINNER_CHAPTERS;
+    if (activeLevel === 'practitioner') return PRACTITIONER_CHAPTERS;
     if (!experimentalMode) return STABLE_CHAPTERS;
     return STABLE_CHAPTERS.map(ch => hasExpChapter(ch.slug) ? EXP_CHAPTERS_MAP[ch.slug] : ch);
+  }
+
+  function findLevelForSlug(slug) {
+    if (BEGINNER_CHAPTERS.some(c => c.slug === slug)) return 'beginner';
+    if (PRACTITIONER_CHAPTERS.some(c => c.slug === slug)) return 'practitioner';
+    if (STABLE_CHAPTERS.some(c => c.slug === slug)) return 'senior';
+    return null;
   }
 
   function getExpCount() {
@@ -87,7 +101,14 @@
   let quizMap = readJson(STORAGE.quiz, {});
   let collapsedParts = new Set(Array.isArray(readJson(STORAGE.collapsedParts, [])) ? readJson(STORAGE.collapsedParts, []) : []);
 
-  const urlExp = new URLSearchParams(location.search).get('exp');
+  const urlParams = new URLSearchParams(location.search);
+  const urlLevel = urlParams.get('level');
+  const savedLevel = readStr(STORAGE.level, 'senior');
+  let activeLevel = (urlLevel === 'beginner' || urlLevel === 'practitioner' || urlLevel === 'senior')
+    ? urlLevel
+    : ((savedLevel === 'beginner' || savedLevel === 'practitioner') ? savedLevel : 'senior');
+
+  const urlExp = urlParams.get('exp');
   let experimentalMode = urlExp === '1'
     ? true
     : (urlExp === '0' ? false : readStr(STORAGE.exp, '0') === '1');
@@ -155,6 +176,14 @@
   const $searchOpenBtn = document.getElementById('search-open-btn');
   const $expToggle = document.getElementById('exp-toggle');
   const $expBanner = document.getElementById('exp-banner');
+  const $beginnerBanner = document.getElementById('beginner-banner');
+  const $levelBannerTitle = document.getElementById('level-banner-title');
+  const $levelBannerDesc = document.getElementById('level-banner-desc');
+  const $beginnerToSeniorBtn = document.getElementById('beginner-to-senior-btn');
+  const $trackSection = document.getElementById('track-section');
+  const $brandColophon = document.getElementById('brand-colophon');
+  const $brandSub = document.getElementById('brand-sub');
+  const $sidebarBrandLink = document.getElementById('sidebar-brand-link');
   const $expBannerTitle = document.getElementById('exp-banner-title');
   const $expBannerDesc = document.getElementById('exp-banner-desc');
   const $expChangelogBtn = document.getElementById('exp-changelog-btn');
@@ -194,10 +223,69 @@
 
   function getVisibleChapters() {
     const all = getActiveChapters();
+    if (activeLevel !== 'senior') return all;
     const tr = getActiveTrack();
     if (!tr.chapters) return all;
     const set = new Set(tr.chapters);
     return all.filter(c => set.has(c.id));
+  }
+
+  function updateLevelUI() {
+    const isBeg = activeLevel === 'beginner';
+    const isPrac = activeLevel === 'practitioner';
+    const isSenior = activeLevel === 'senior';
+    document.documentElement.setAttribute('data-level', activeLevel);
+    document.querySelectorAll('[data-level-btn]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(btn.getAttribute('data-level-btn') === activeLevel));
+    });
+    if (isBeg) {
+      $brandColophon.textContent = 'ГИД БЕЗ КОДА · 9 ГЛАВ';
+      $brandSub.textContent = 'Понятный гид по ИИ без кода';
+      $sidebarBrandLink.href = '#b00-start';
+      $levelBannerTitle.textContent = 'Версия «Новичкам»';
+      $levelBannerDesc.textContent = '9 глав простым языком без кода и формул. Хочется больше глубины? Попробуйте «Практик» или Senior.';
+      $searchInput.placeholder = 'Искать по 9 главам для новичков (например: токен, RAG, MCP)...';
+    } else if (isPrac) {
+      $brandColophon.textContent = 'АРХИТЕКТУРА БЕЗ КОДА · 12 ГЛАВ';
+      $brandSub.textContent = 'Глубокий гид практика без кода';
+      $sidebarBrandLink.href = '#p00-roadmap';
+      $levelBannerTitle.textContent = 'Версия «Практик»';
+      $levelBannerDesc.textContent = '12 глубоких глав об устройстве и архитектуре ИИ без кода и формул. Для инженерных деталей и кода доступен режим Senior.';
+      $searchInput.placeholder = 'Искать по 12 главам практика (например: внимание, кэш, RAG, MCP)...';
+    } else {
+      $brandColophon.textContent = 'CS336 · CS329Z · CS146S';
+      $brandSub.textContent = 'Учебник для Senior Backend';
+      $sidebarBrandLink.href = '#00-roadmap';
+      $searchInput.placeholder = 'Искать по 20 главам (например: KV-cache, MCP, pass^k)...';
+    }
+    $trackSection.hidden = !isSenior;
+    $expToggle.hidden = !isSenior;
+    $beginnerBanner.hidden = isSenior;
+  }
+
+  function setLevel(nextLevel, targetSlug) {
+    const normalized = (nextLevel === 'beginner' || nextLevel === 'practitioner') ? nextLevel : 'senior';
+    if (normalized === 'beginner' && BEGINNER_CHAPTERS.length === 0) {
+      showToast('Главы для новичков пока не собраны');
+      return;
+    }
+    if (normalized === 'practitioner' && PRACTITIONER_CHAPTERS.length === 0) {
+      showToast('Главы для практиков пока не собраны');
+      return;
+    }
+    activeLevel = normalized;
+    writeStr(STORAGE.level, activeLevel);
+    updateLevelUI();
+    updateExperimentalUI();
+    buildSidebar();
+    const list = getActiveChapters();
+    const slug = targetSlug && list.some(c => c.slug === targetSlug)
+      ? targetSlug
+      : (list[0] && list[0].slug) || '';
+    if (slug) {
+      location.hash = `#${slug}`;
+      showChapter(slug);
+    }
   }
 
   function updateExperimentalUI() {
@@ -207,7 +295,7 @@
       ? 'Выключить Experimental и вернуться к стабильной версии'
       : `Включить Experimental (${expCount} черновых глав)`;
 
-    if (experimentalMode) {
+    if (activeLevel === 'senior' && experimentalMode) {
       $expBanner.hidden = false;
       const version = EXP_BUNDLE.changelog && EXP_BUNDLE.changelog.version ? ` (${EXP_BUNDLE.changelog.version})` : '';
       $expBannerTitle.textContent = `Experimental${version}: черновая редакция`;
@@ -407,7 +495,11 @@
     const total = visible.length || 1;
     const done = visible.filter(c => readSet.has(c.slug)).length;
     const tr = getActiveTrack();
-    $progressLabel.textContent = tr.id === 'all' ? 'Прочитано' : `Маршрут «${tr.label}»`;
+    $progressLabel.textContent = activeLevel === 'beginner'
+      ? 'Прочитано (Новичкам)'
+      : (activeLevel === 'practitioner'
+        ? 'Прочитано (Практик)'
+        : (tr.id === 'all' ? 'Прочитано' : `Маршрут «${tr.label}»`));
     $progressText.textContent = `${done} / ${visible.length}`;
     $progressBar.setAttribute('aria-valuemax', String(visible.length));
     $progressBar.setAttribute('aria-valuenow', String(done));
@@ -572,7 +664,7 @@
     // Internal links to chapters
     $article.querySelectorAll('a[href]').forEach(a => {
       const href = a.getAttribute('href') || '';
-      const m = href.match(/^(?:\.\/|chapters\/)?(\d{2}-[a-z0-9-]+)\.md(#.*)?$/i);
+      const m = href.match(/^(?:\.\/|chapters\/)?([bp]?\d{2}-[a-z0-9-]+)\.md(#.*)?$/i);
       if (m) {
         a.setAttribute('href', `#${m[1]}`);
       } else if (/^https?:\/\//i.test(href)) {
@@ -860,7 +952,8 @@
   }
 
   function exportAllNotes() {
-    const entries = STABLE_CHAPTERS
+    const allKnown = [...BEGINNER_CHAPTERS, ...PRACTITIONER_CHAPTERS, ...STABLE_CHAPTERS];
+    const entries = allKnown
       .map(ch => ({ ch, text: String(notesMap[ch.slug] || '').trim() }))
       .filter(e => e.text.length > 0);
     if (entries.length === 0) return;
@@ -955,9 +1048,13 @@
     const next = idx >= 0 && idx < activeList.length - 1 ? activeList[idx + 1] : null;
 
     const tr = getActiveTrack();
-    $footerTrackHint.textContent = inTrack >= 0 && tr.id !== 'all'
-      ? `Навигация по маршруту «${tr.label}»`
-      : `Глава ${currentChapter.number + 1} из ${allChapters.length}`;
+    $footerTrackHint.textContent = activeLevel === 'beginner'
+      ? `Курс для новичков: глава ${currentChapter.number + 1} из ${allChapters.length}`
+      : (activeLevel === 'practitioner'
+        ? `Курс «Практик»: глава ${currentChapter.number + 1} из ${allChapters.length}`
+        : (inTrack >= 0 && tr.id !== 'all'
+          ? `Навигация по маршруту «${tr.label}»`
+          : `Глава ${currentChapter.number + 1} из ${allChapters.length}`));
 
     if (prev) {
       $pagerPrev.hidden = false;
@@ -1098,7 +1195,10 @@
 
       const chips = document.createElement('div');
       chips.className = 'search-chips';
-      for (const term of INTERACTIVE.SEARCH_SUGGESTIONS) {
+      const suggestions = activeLevel === 'beginner'
+        ? BEGINNER_SEARCH_SUGGESTIONS
+        : (activeLevel === 'practitioner' ? PRACTITIONER_SEARCH_SUGGESTIONS : INTERACTIVE.SEARCH_SUGGESTIONS);
+      for (const term of suggestions) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'search-chip';
@@ -1138,10 +1238,15 @@
 
     hits.sort((a, b) => a.score - b.score || a.ch.number - b.ch.number);
     if (hits.length === 0) {
+      const emptyHint = activeLevel === 'beginner'
+        ? 'Попробуйте более короткий термин, например: токен, RAG, MCP или бриф.'
+        : (activeLevel === 'practitioner'
+          ? 'Попробуйте более короткий термин, например: внимание, кэш, RAG, MCP или evals.'
+          : 'Попробуйте более короткий термин, например: KV-cache, RAG, MCP или evals.');
       $searchBody.innerHTML = `
         <div class="state-box">
           <p class="state-title">По запросу «${escapeHtml(q)}» ничего не найдено</p>
-          <p class="state-desc">Попробуйте более короткий термин, например: KV-cache, RAG, MCP или evals.</p>
+          <p class="state-desc">${emptyHint}</p>
         </div>
       `;
       return;
@@ -1276,7 +1381,14 @@
   // ===================================================================
 
   function init() {
+    const initHashSlug = location.hash.replace(/^#/, '');
+    if (initHashSlug && !urlLevel) {
+      const slugLvl = findLevelForSlug(initHashSlug);
+      if (slugLvl) activeLevel = slugLvl;
+    }
+
     initPreferences();
+    updateLevelUI();
     updateExperimentalUI();
     buildTrackPills();
     buildSidebar();
@@ -1285,6 +1397,15 @@
     $sidebarToggle.addEventListener('click', toggleSidebar);
     $sidebarClose.addEventListener('click', closeMobileSidebar);
     $backdrop.addEventListener('click', closeMobileSidebar);
+
+    document.querySelectorAll('[data-level-btn]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = btn.getAttribute('data-level-btn');
+        if (next && next !== activeLevel) setLevel(next);
+        closeMobileSidebar();
+      });
+    });
+    $beginnerToSeniorBtn.addEventListener('click', () => setLevel('senior'));
 
     $expToggle.addEventListener('click', () => setExperimentalMode(!experimentalMode));
     $expExitBtn.addEventListener('click', () => setExperimentalMode(false));
@@ -1377,7 +1498,13 @@
     window.addEventListener('scroll', updateScrollProgress, { passive: true });
     window.addEventListener('hashchange', () => {
       const slug = location.hash.replace(/^#/, '');
-      if (slug && STABLE_CHAPTERS.some(c => c.slug === slug)) showChapter(slug);
+      if (!slug) return;
+      const slugLvl = findLevelForSlug(slug);
+      if (slugLvl && slugLvl !== activeLevel) {
+        setLevel(slugLvl, slug);
+        return;
+      }
+      if (getActiveChapters().some(c => c.slug === slug)) showChapter(slug);
     });
 
     // Keyboard shortcuts
@@ -1440,7 +1567,8 @@
     syncViewportSidebar();
 
     const initialSlug = location.hash.replace(/^#/, '');
-    showChapter(initialSlug || (STABLE_CHAPTERS[0] && STABLE_CHAPTERS[0].slug) || '');
+    const activeList = getActiveChapters();
+    showChapter(initialSlug || (activeList[0] && activeList[0].slug) || '');
   }
 
   init();
