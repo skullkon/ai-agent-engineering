@@ -475,14 +475,7 @@ kbd {
   background: var(--accent-soft);
 }
 
-.exp-toggle[aria-pressed="true"] {
-  border-color: var(--amber-border);
-  background: var(--amber-soft);
-  color: var(--amber);
-  font-weight: 600;
-}
-
-/* Level Switcher: Новичкам | Senior */
+/* Level Switcher: Новичкам | Практик | Senior */
 .level-switch {
   display: inline-flex;
   align-items: center;
@@ -539,183 +532,21 @@ kbd {
   padding: 4px 9px;
 }
 
-.level-switch-sidebar .level-btn {
+.mobile-level-bar {
+  display: none;
+}
+
+.level-switch-mobile {
+  display: flex;
+  width: 100%;
+}
+
+.level-switch-mobile .level-btn {
   flex: 1;
   text-align: center;
-}
-
-.beginner-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 15px;
-  margin-bottom: 18px;
-  border: 1px solid var(--teal-border);
-  border-radius: var(--r-lg);
-  background: var(--teal-soft);
-  font-family: var(--font-sans);
-  font-size: 0.84rem;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.beginner-banner[hidden] { display: none; }
-
-.beginner-banner strong {
-  color: var(--teal);
-  font-weight: 600;
-}
-
-.beginner-action-btn {
-  padding: 6px 11px;
-  border-radius: 6px;
-  border: 1px solid var(--teal-border);
-  background: var(--surface);
-  color: var(--teal);
-  font-family: var(--font-sans);
-  font-size: 0.78rem;
-  font-weight: 600;
-  transition: background 150ms var(--ease), border-color 150ms var(--ease);
-}
-
-.beginner-action-btn:hover {
-  background: var(--surface-alt);
-}
-
-.exp-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 15px;
-  margin-bottom: 18px;
-  border: 1px solid var(--amber-border);
-  border-radius: var(--r-lg);
-  background: var(--amber-soft);
-  font-family: var(--font-sans);
-  font-size: 0.84rem;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.exp-banner[hidden] { display: none; }
-
-.exp-banner-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.exp-banner-text strong {
-  color: var(--amber);
-  font-weight: 600;
-}
-
-.exp-banner-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.exp-action-btn {
-  padding: 6px 11px;
-  border-radius: 6px;
-  border: 1px solid var(--amber-border);
-  background: var(--surface);
-  color: var(--amber);
-  font-family: var(--font-sans);
-  font-size: 0.78rem;
-  font-weight: 600;
-  transition: background 150ms var(--ease), border-color 150ms var(--ease);
-}
-
-.exp-action-btn:hover {
-  background: var(--surface-alt);
-}
-
-.exp-action-subtle {
-  color: var(--text-secondary);
-  border-color: var(--border-strong);
-  font-weight: 500;
-}
-
-.nav-exp-tag {
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  font-weight: 500;
-  padding: 1px 4px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--amber-border);
-  background: var(--amber-soft);
-  color: var(--amber);
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.exp-dialog {
-  width: min(720px, calc(100vw - 24px));
-  max-height: 84vh;
-  margin: auto;
-  overflow: hidden;
-}
-
-.exp-dialog-body {
-  padding: 16px 18px 20px;
-  max-height: calc(84vh - 58px);
-  overflow-y: auto;
-  font-size: 0.88rem;
-}
-
-.exp-summary-box {
-  padding: 12px 14px;
-  margin-bottom: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-alt);
-  color: var(--text-secondary);
-}
-
-.exp-entry {
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
-}
-
-.exp-entry:first-of-type {
-  border-top: none;
-}
-
-.exp-entry-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.exp-entry-link {
-  font-weight: 600;
-  color: var(--accent);
-  text-decoration: none;
-}
-
-.exp-entry-link:hover {
-  text-decoration: underline;
-}
-
-.exp-entry ul {
-  margin: 0;
-  padding-left: 1.3em;
-  color: var(--text-secondary);
-}
-
-.exp-entry li {
-  margin-bottom: 4px;
+  padding: 6px 8px;
+  font-size: 0.8rem;
+  min-height: 40px;
 }
 
 .theme-icon-slot {
@@ -2321,6 +2152,10 @@ dialog::backdrop {
   }
 
   .mobile-only { display: inline-flex; }
+  .mobile-level-bar {
+    display: block;
+    margin-bottom: 14px;
+  }
   .level-switch-desktop,
   .topbar-btn-label,
   .topbar-kbd,

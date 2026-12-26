@@ -11,7 +11,6 @@
     notes: 'learn_book_notes_v2',
     quiz: 'learn_book_quiz_v2',
     collapsedParts: 'learn_book_parts_v2',
-    exp: 'learn_book_exp_v1',
     level: 'learn_book_level_v1',
   };
 
@@ -20,22 +19,15 @@
   const PRACTITIONER_CHAPTERS = Array.isArray(window.BOOK_PRACTITIONER_CHAPTERS) ? window.BOOK_PRACTITIONER_CHAPTERS : [];
   const BEGINNER_SEARCH_SUGGESTIONS = ['токен', 'галлюцинации', 'рабочий стол', 'RAG', 'MCP', 'бриф', 'безопасность', 'вкус'];
   const PRACTITIONER_SEARCH_SUGGESTIONS = ['внимание', 'кэш', 'конвейер', 'RAG', 'MCP', 'контекст', 'evals', 'безопасность'];
-  const EXP_BUNDLE = window.BOOK_EXPERIMENTAL || { count: 0, changelog: { summary: '', entries: [] }, chapters: {} };
-  const EXP_CHAPTERS_MAP = EXP_BUNDLE.chapters || {};
   const INTERACTIVE = window.BOOK_INTERACTIVE || { TRACKS: [], SEARCH_SUGGESTIONS: [], LABS: {}, SELF_CHECKS: {} };
   const TRACKS = INTERACTIVE.TRACKS.length
     ? INTERACTIVE.TRACKS
     : [{ id: 'all', label: 'Все', title: 'Все главы', chapters: null }];
 
-  function hasExpChapter(slug) {
-    return Object.prototype.hasOwnProperty.call(EXP_CHAPTERS_MAP, slug);
-  }
-
   function getActiveChapters() {
     if (activeLevel === 'beginner') return BEGINNER_CHAPTERS;
     if (activeLevel === 'practitioner') return PRACTITIONER_CHAPTERS;
-    if (!experimentalMode) return STABLE_CHAPTERS;
-    return STABLE_CHAPTERS.map(ch => hasExpChapter(ch.slug) ? EXP_CHAPTERS_MAP[ch.slug] : ch);
+    return STABLE_CHAPTERS;
   }
 
   function findLevelForSlug(slug) {
@@ -43,10 +35,6 @@
     if (PRACTITIONER_CHAPTERS.some(c => c.slug === slug)) return 'practitioner';
     if (STABLE_CHAPTERS.some(c => c.slug === slug)) return 'senior';
     return null;
-  }
-
-  function getExpCount() {
-    return Object.keys(EXP_CHAPTERS_MAP).length;
   }
 
   // Authored uniform-stroke inline SVGs (no Unicode glyphs or emoji)
@@ -107,11 +95,6 @@
   let activeLevel = (urlLevel === 'beginner' || urlLevel === 'practitioner' || urlLevel === 'senior')
     ? urlLevel
     : ((savedLevel === 'beginner' || savedLevel === 'practitioner') ? savedLevel : 'senior');
-
-  const urlExp = urlParams.get('exp');
-  let experimentalMode = urlExp === '1'
-    ? true
-    : (urlExp === '0' ? false : readStr(STORAGE.exp, '0') === '1');
 
   let scrollObserver = null;
   let mermaidCounter = 0;
@@ -174,23 +157,10 @@
   const $themeLabel = document.getElementById('theme-label');
 
   const $searchOpenBtn = document.getElementById('search-open-btn');
-  const $expToggle = document.getElementById('exp-toggle');
-  const $expBanner = document.getElementById('exp-banner');
-  const $beginnerBanner = document.getElementById('beginner-banner');
-  const $levelBannerTitle = document.getElementById('level-banner-title');
-  const $levelBannerDesc = document.getElementById('level-banner-desc');
-  const $beginnerToSeniorBtn = document.getElementById('beginner-to-senior-btn');
   const $trackSection = document.getElementById('track-section');
   const $brandColophon = document.getElementById('brand-colophon');
   const $brandSub = document.getElementById('brand-sub');
   const $sidebarBrandLink = document.getElementById('sidebar-brand-link');
-  const $expBannerTitle = document.getElementById('exp-banner-title');
-  const $expBannerDesc = document.getElementById('exp-banner-desc');
-  const $expChangelogBtn = document.getElementById('exp-changelog-btn');
-  const $expExitBtn = document.getElementById('exp-exit-btn');
-  const $expDialog = document.getElementById('exp-dialog');
-  const $expDialogClose = document.getElementById('exp-dialog-close');
-  const $expDialogBody = document.getElementById('exp-dialog-body');
   const $searchDialog = document.getElementById('search-dialog');
   const $searchCloseBtn = document.getElementById('search-close-btn');
   const $searchInput = document.getElementById('search-input');
@@ -242,15 +212,11 @@
       $brandColophon.textContent = 'ГИД БЕЗ КОДА · 9 ГЛАВ';
       $brandSub.textContent = 'Понятный гид по ИИ без кода';
       $sidebarBrandLink.href = '#b00-start';
-      $levelBannerTitle.textContent = 'Версия «Новичкам»';
-      $levelBannerDesc.textContent = '9 глав простым языком без кода и формул. Хочется больше глубины? Попробуйте «Практик» или Senior.';
       $searchInput.placeholder = 'Искать по 9 главам для новичков (например: токен, RAG, MCP)...';
     } else if (isPrac) {
       $brandColophon.textContent = 'АРХИТЕКТУРА БЕЗ КОДА · 12 ГЛАВ';
       $brandSub.textContent = 'Глубокий гид практика без кода';
       $sidebarBrandLink.href = '#p00-roadmap';
-      $levelBannerTitle.textContent = 'Версия «Практик»';
-      $levelBannerDesc.textContent = '12 глубоких глав об устройстве и архитектуре ИИ без кода и формул. Для инженерных деталей и кода доступен режим Senior.';
       $searchInput.placeholder = 'Искать по 12 главам практика (например: внимание, кэш, RAG, MCP)...';
     } else {
       $brandColophon.textContent = 'CS336 · CS329Z · CS146S';
@@ -259,8 +225,15 @@
       $searchInput.placeholder = 'Искать по 20 главам (например: KV-cache, MCP, pass^k)...';
     }
     $trackSection.hidden = !isSenior;
-    $expToggle.hidden = !isSenior;
-    $beginnerBanner.hidden = isSenior;
+  }
+
+  function stripLegacyQueryParams(hashSlug) {
+    if (!location.search) return;
+    const params = new URLSearchParams(location.search);
+    if (params.has('level') || params.has('exp')) {
+      const cleanHash = hashSlug ? `#${hashSlug}` : location.hash;
+      history.replaceState(null, '', `${location.pathname}${cleanHash}`);
+    }
   }
 
   function setLevel(nextLevel, targetSlug) {
@@ -276,87 +249,16 @@
     activeLevel = normalized;
     writeStr(STORAGE.level, activeLevel);
     updateLevelUI();
-    updateExperimentalUI();
     buildSidebar();
     const list = getActiveChapters();
     const slug = targetSlug && list.some(c => c.slug === targetSlug)
       ? targetSlug
       : (list[0] && list[0].slug) || '';
     if (slug) {
-      location.hash = `#${slug}`;
+      if (location.search) stripLegacyQueryParams(slug);
+      else location.hash = `#${slug}`;
       showChapter(slug);
     }
-  }
-
-  function updateExperimentalUI() {
-    const expCount = getExpCount();
-    $expToggle.setAttribute('aria-pressed', String(experimentalMode));
-    $expToggle.title = experimentalMode
-      ? 'Выключить Experimental и вернуться к стабильной версии'
-      : `Включить Experimental (${expCount} черновых глав)`;
-
-    if (activeLevel === 'senior' && experimentalMode) {
-      $expBanner.hidden = false;
-      const version = EXP_BUNDLE.changelog && EXP_BUNDLE.changelog.version ? ` (${EXP_BUNDLE.changelog.version})` : '';
-      $expBannerTitle.textContent = `Experimental${version}: черновая редакция`;
-      $expBannerDesc.textContent = expCount > 0
-        ? `Активно обновлённых глав: ${expCount}. Стабильная версия не изменена и не опубликована на GitHub.`
-        : 'Черновых глав пока нет. Показывается стабильная версия.';
-    } else {
-      $expBanner.hidden = true;
-    }
-  }
-
-  function setExperimentalMode(next) {
-    experimentalMode = !!next;
-    writeStr(STORAGE.exp, experimentalMode ? '1' : '0');
-    updateExperimentalUI();
-    buildSidebar();
-    if (currentChapter) showChapter(currentChapter.slug);
-    showToast(experimentalMode ? 'Включён режим Experimental' : 'Включена стабильная версия');
-  }
-
-  function openExpDialog(trigger) {
-    lastTriggerEl = trigger || document.activeElement;
-    const log = EXP_BUNDLE.changelog || {};
-    const entries = Array.isArray(log.entries) ? log.entries : [];
-    let html = '';
-    if (log.summary) {
-      html += `<div class="exp-summary-box">${escapeHtml(log.summary)}</div>`;
-    }
-    if (entries.length === 0) {
-      html += '<div class="state-box"><p class="state-title">Журнал изменений пуст</p><p class="state-desc">Когда появятся экспериментальные правки, они отобразятся здесь.</p></div>';
-    } else {
-      for (const e of entries) {
-        const bullets = Array.isArray(e.changes)
-          ? e.changes.map(c => `<li>${escapeHtml(c)}</li>`).join('')
-          : '';
-        html += `
-          <div class="exp-entry">
-            <div class="exp-entry-head">
-              <a href="#${escapeHtml(e.slug)}" class="exp-entry-link" data-exp-jump="${escapeHtml(e.slug)}">${escapeHtml(e.title || e.slug)}</a>
-            </div>
-            <ul>${bullets}</ul>
-          </div>
-        `;
-      }
-    }
-    $expDialogBody.innerHTML = html;
-    $expDialogBody.querySelectorAll('[data-exp-jump]').forEach(a => {
-      a.addEventListener('click', () => {
-        if ($expDialog.open) $expDialog.close();
-      });
-    });
-    if (typeof $expDialog.showModal === 'function') {
-      if (!$expDialog.open) $expDialog.showModal();
-    } else {
-      $expDialog.setAttribute('open', '');
-    }
-  }
-
-  function closeExpDialog() {
-    if ($expDialog.open) $expDialog.close();
-    if (lastTriggerEl && typeof lastTriggerEl.focus === 'function') lastTriggerEl.focus();
   }
 
   // ===================================================================
@@ -576,13 +478,6 @@
 
         a.appendChild(num);
         a.appendChild(txt);
-        if (experimentalMode && hasExpChapter(ch.slug)) {
-          const badge = document.createElement('span');
-          badge.className = 'nav-exp-tag';
-          badge.textContent = 'exp';
-          badge.title = 'Экспериментальная редакция';
-          a.appendChild(badge);
-        }
         if (readSet.has(ch.slug)) a.insertAdjacentHTML('beforeend', SVG.check);
         a.addEventListener('click', () => closeMobileSidebar());
         list.appendChild(a);
@@ -1093,9 +988,8 @@
     const idx = allChapters.findIndex(c => c.slug === slug);
     const ch = idx >= 0 ? allChapters[idx] : allChapters[0];
     currentChapter = ch;
-    const isExp = experimentalMode && hasExpChapter(ch.slug);
 
-    document.title = `${isExp ? '[EXP] ' : ''}${ch.title} | AI & Agent Engineering`;
+    document.title = `${ch.title} | AI & Agent Engineering`;
     $breadcrumbPart.textContent = ch.partLabel;
     $breadcrumbChapter.textContent = ch.title.replace(/^Глава\s+\d+\.\s*/i, '');
 
@@ -1389,7 +1283,6 @@
 
     initPreferences();
     updateLevelUI();
-    updateExperimentalUI();
     buildTrackPills();
     buildSidebar();
     updateNotesBadge();
@@ -1405,13 +1298,6 @@
         closeMobileSidebar();
       });
     });
-    $beginnerToSeniorBtn.addEventListener('click', () => setLevel('senior'));
-
-    $expToggle.addEventListener('click', () => setExperimentalMode(!experimentalMode));
-    $expExitBtn.addEventListener('click', () => setExperimentalMode(false));
-    $expChangelogBtn.addEventListener('click', () => openExpDialog($expChangelogBtn));
-    $expDialogClose.addEventListener('click', closeExpDialog);
-    $expDialog.addEventListener('click', e => { if (e.target === $expDialog) closeExpDialog(); });
 
     $themeToggle.addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -1535,7 +1421,7 @@
         return;
       }
       if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-      if ($searchDialog.open || $lightboxDialog.open || $expDialog.open) return;
+      if ($searchDialog.open || $lightboxDialog.open) return;
 
       if (e.key === '/') {
         e.preventDefault();
@@ -1568,7 +1454,9 @@
 
     const initialSlug = location.hash.replace(/^#/, '');
     const activeList = getActiveChapters();
-    showChapter(initialSlug || (activeList[0] && activeList[0].slug) || '');
+    const resolvedSlug = initialSlug || (activeList[0] && activeList[0].slug) || '';
+    if (location.search) stripLegacyQueryParams(resolvedSlug);
+    showChapter(resolvedSlug);
   }
 
   init();
