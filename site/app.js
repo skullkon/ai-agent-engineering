@@ -504,7 +504,7 @@
   }
 
   function renderMarkdownWithMath(rawMd) {
-    let md = rawMd.replace(/\(\.\.\/assets\/images\//g, '(assets/images/');
+    let md = rawMd.replace(/\((?:\.\.\/)+assets\/images\//g, '(assets/images/');
 
     const codePlaceholders = [];
     md = md.replace(/```[\s\S]*?```/g, match => {

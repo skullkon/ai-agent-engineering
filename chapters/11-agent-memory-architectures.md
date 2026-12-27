@@ -13,7 +13,7 @@
 
 ---
 
-## Зачем это бэкенд-инженеру
+## Три причины, почему история чата в промпте не работает вдолгую
 
 Для production-агента, живущего неделями и выполняющего сотни сессий, наивный подход «отправить всю историю в промпт» ломается по трём фронтам:
 
@@ -22,6 +22,7 @@
 3. **Эволюция истины и мутации.** В плоском логе одновременно лежат «я люблю пиццу» (2020) и «у меня аллергия на глютен» (2023). Без явного разрешения конфликтов модель галлюцинирует устаревшее состояние.
 
 Точная бэкенд-аналогия:
+
 - контекстное окно LLM — **L1-кэш / регистры CPU**;
 - сырая история диалогов — **append-only event store** (Kafka / WAL);
 - факты и сущности — **PostgreSQL / Neo4j** с индексами и версионированием;
@@ -101,6 +102,7 @@ $$\text{score} = \alpha_{\text{rec}} \cdot 0.995^{h} + \alpha_{\text{imp}} \cdot
 ### 3. Mem0 — двухфазный конвейер экстракции и разрешения конфликтов (Chhikara et al., 2025)
 
 **Mem0** (и графовый вариант `Mem0g`) решает проблему противоречий на этапе записи:
+
 1. **Extraction Phase:** последние $m$ сообщений и текущее саммари превращаются в кандидаты фактов (или триплеты entity-relation).
 2. **Update Phase:** из БД выбираются top-$s$ похожих записей, и LLM-резолвер выбирает одно из четырёх атомарных действий: **`ADD`**, **`UPDATE`**, **`DELETE`** или **`NOOP`**.
 
@@ -109,6 +111,7 @@ $$\text{score} = \alpha_{\text{rec}} \cdot 0.995^{h} + \alpha_{\text{imp}} \cdot
 ### 4. Zep / Graphiti — битемпоральный граф знаний (Rasmussen et al., 2025)
 
 **Zep/Graphiti** вводит две независимые оси времени для каждого ребра-факта:
+
 - **`Valid time`** (`valid_from`, `valid_to`) — когда факт был истинен **в реальном мире**.
 - **`Transaction time`** (`tx_created`, `tx_expired`) — когда система **знала** об этом факте.
 
@@ -118,15 +121,17 @@ $$\text{score} = \alpha_{\text{rec}} \cdot 0.995^{h} + \alpha_{\text{imp}} \cdot
 
 ```mermaid
 flowchart TD
-    subgraph Mem0Flow ["A. Mem0: Extraction -> Conflict Resolution"]
+    subgraph Mem0Flow ["A. Mem0: извлечение и ветвление разрешения конфликтов"]
         direction LR
         Msg["New Messages"] --> Ext["LLM Extract Facts"]
-        Ext --> Lookup["Top-s Similarity Lookup"]
-        Lookup --> Res["Resolver: ADD / UPDATE / DELETE / NOOP"]
-        Res --> DB[("Fact Store")]
+        Ext --> Res{"Resolver vs Top-s из Fact Store"}
+        DB[("Fact Store")] -->|"top-s similarity"| Res
+        Res -- "ADD / UPDATE" --> DB
+        Res -- "DELETE (expire)" --> DB
+        Res -- "NOOP" --> Skip["Пропустить дубль"]
     end
 
-    subgraph BiTemp ["B. Zep / Graphiti: Битемпоральные интервалы фактов"]
+    subgraph BiTemp ["B. Zep / Graphiti: битемпоральные интервалы фактов"]
         direction LR
         Old["Fact v1: 'любит пиццу' (valid: 2020..2023, tx_expired: 2023)"]
         New["Fact v2: 'аллергия на глютен' (valid: 2023..NULL, tx_expired: NULL)"]
@@ -146,7 +151,7 @@ flowchart TD
 
 ---
 
-## Бенчмарки памяти: что они реально измеряют
+## Пять бенчмарков памяти: почему высокий Recall не гарантирует точность
 
 Прежде чем смотреть на код реализации, важно понять, **на чём проверяют память** — и почему «высокий `Recall@k`» ещё не гарантирует правильных ответов агента:
 
@@ -160,9 +165,10 @@ flowchart TD
 
 ---
 
-## Практический разбор: архитектура и код
+## Реализация HybridAgentMemory с битемпоральностью, карантином и GDPR-удалением
 
 Ниже — минимальный каркас гибридной памяти `HybridAgentMemory` (Python 3.11+):
+
 - append-only эпизоды с `trust_level` и карантином;
 - битемпоральные семантические факты (`valid_from/to`, `tx_created/expired`);
 - ранжирование Generative Agents с **корректным обновлением `last_accessed_at`** у возвращённых эпизодов;
@@ -420,13 +426,18 @@ class HybridAgentMemory:
 
 ---
 
-## Ключевые выводы (Cheat Sheet)
+## Шпаргалка по памяти агентов: сценарий → решение → граница
 
-- **LLM — stateless-функция:** память проектируется как многоуровневое хранилище, а не одна векторная коллекция.
-- **Четыре опорные архитектуры:** `CoALA` (4 типа памяти), `MemGPT/Letta` (paging в стиле ОС), `Mem0` (`ADD/UPDATE/DELETE/NOOP`, `-91%` p95 latency) и `Zep/Graphiti` (битемпоральные оси `valid`/`tx` time).
-- **Второстепенные подходы по задаче:** `Voyager`/`AWM` — процедуры; `MemoryOS` — нагрев `STM/MTM/LPM`; `A-MEM` — линковка заметок; `Sleep-time Compute` — фоновая консолидация (`≈5×` экономии).
-- **Высокий `Recall` ≠ успех:** `LoCoMo` и `MemoryArena` (`SR 0.12–0.14`) показывают, что агенты часто ошибаются уже *после* извлечения записей — всегда меряйте end-to-end.
-- **Безопасность и compliance:** маркируйте `trust_level`, ставьте `min_relevance` против over-personalization, обновляйте `last_accessed_at` при чтении и проектируйте каскадное GDPR-удаление до релиза.
+| Сценарий / симптом | Выбор архитектуры или механизма | Граница / когда пересматривать |
+| :--- | :--- | :--- |
+| Стартовый стек для B2B/SaaS (≈80% задач) | `PostgreSQL + pgvector + FTS` (`episodes` с TTL + `facts` с `valid_from/to`) и `SKILL.md` | Не ставьте графовую БД до того, как eval докажет провал на временных конфликтах |
+| Агент советует устаревшее предпочтение | `Mem0` (`ADD/UPDATE/DELETE/NOOP`) или битемпоральный срез `valid_at` / `known_at` (`Zep/Graphiti`) | Для шуток и разовых реплик добавляйте `confidence` и edit UI |
+| В ответ про постороннюю тему лезут личные факты | Порог `min_relevance` (напр. `0.25`) + reranker | Без порога `top_k` всегда вернёт «наименее плохой» шум |
+| Подозрение на отравление памяти (`AgentPoison`) | `trust_level`, карантин `tool_output`, запрет мутаций `facts` из внешних данных | Простая regex-проверка — только заглушка; в проде нужен классификатор и изоляция |
+| Запрос на удаление данных (GDPR / RTBF) | `source_episode_id` lineage + каскадное удаление по `episodes`, `facts`, саммари | Пересобирайте materialized views, иначе факт всплывёт снова |
+| Оценка качества памяти перед релизом | End-to-end evals (`LongMemEval`, `MemoryArena`, доменные диалоги) | Не опирайтесь на один `Recall@50` (в `LoCoMo` даже при `82.7%` F1 остаётся `40–43%`) |
+
+**Бонус-расчёт (Generative Agents):** `score = α_rec · 0.995^h + α_imp · importance + α_rel · cosine`, при этом `last_accessed_at` обновляется для возвращённых эпизодов.
 
 ---
 

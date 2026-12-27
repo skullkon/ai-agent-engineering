@@ -77,7 +77,7 @@
 powershell -ExecutionPolicy Bypass -File d:\Learn\build-html.ps1
 ```
 
-Дизайн-токены и решения читалки описаны в [`DESIGN.md`](DESIGN.md).
+Дизайн-токены и решения читалки описаны в [`DESIGN.md`](DESIGN.md), редакционный стандарт ясности и анти-штампов — в [`EDITORIAL_PLAYBOOK.md`](EDITORIAL_PLAYBOOK.md).
 
 ## Источники
 

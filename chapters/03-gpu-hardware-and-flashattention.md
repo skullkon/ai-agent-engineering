@@ -13,7 +13,7 @@
 
 ---
 
-## Зачем это бэкенд-инженеру
+## Почему GPU простаивает при 8% загрузки и зачем знать Memory Wall
 
 Представьте классический инцидент в проде: CPU сервиса загружен на 8%, но p99 latency улетел за 2 секунды, потому что каждый запрос делает десятки мелких round-trip в PostgreSQL без батчинга. **GPU в LLM-сервисах болеет ровно тем же:** пиковые терафлопсы простаивают, пока чип ждёт данные из глобальной памяти (`HBM`).
 
@@ -129,7 +129,7 @@ $$\text{AI} = \frac{\text{FLOPs}}{\text{Bytes transferred (HBM)}}$$
 
 $$\text{AI}_{\text{hw}} = \frac{\text{Peak FLOP/s}}{\text{HBM Bandwidth (B/s)}} \implies \text{AI}_{\text{H100, BF16}} = \frac{989.5 \times 10^{12}}{3.35 \times 10^{12}} \approx \mathbf{295\text{ FLOP/byte}}$$
 
-Чтобы загрузить Tensor Cores на H100, **на каждый считанный или записанный из `HBM` байт нужно сделать минимум 295 операций!**
+Чтобы загрузить Tensor Cores на H100, **на каждый считанный или записанный из `HBM` байт нужно сделать минимум 295 операций.**
 
 - Если $\text{AI} < \text{AI}_{\text{hw}}$ — операция **`memory-bound`** (время = `bytes / HBM_BW`, ядра простаивают).
 - Если $\text{AI} > \text{AI}_{\text{hw}}$ — операция **`compute-bound`** (время = `FLOPs / peak_FLOPs`).
@@ -145,9 +145,9 @@ $$\text{MFU} = \frac{\text{actual FLOP/s}}{\text{promised FLOP/s}} \le \min\!\le
 | Операция | FLOPs | Байты (`HBM` R/W) | $\text{AI}$ (FLOP/byte) | Режим на H100 ($\text{AI}_{\text{hw}} \approx 295$) |
 | :--- | :---: | :---: | :---: | :--- |
 | `ReLU(x)`, вектор длины $n$ | $n$ | $2n + 2n = 4n$ | **$0.25$** | Жёстко `memory-bound` (MFU < 0.1%) |
-| `GELU(x)`, вектор длины $n$ | $\sim 20n$ | $4n$ | **$\sim 5$** | `memory-bound` (не быстрее `ReLU`!) |
+| `GELU(x)`, вектор длины $n$ | $\sim 20n$ | $4n$ | **$\sim 5$** | `memory-bound` (не быстрее `ReLU`) |
 | Dot product `x @ w`, длина $n$ | $2n$ | $4n + 2$ | **$\sim 0.5$** | `memory-bound` |
-| **GEMV** `x @ W` ($1\times n$ на $n\times n$) | $2n^2$ | $2n^2 + 4n$ | **$\approx 1$** | **`memory-bound`** (типичный LLM `decode`!) |
+| **GEMV** `x @ W` ($1\times n$ на $n\times n$) | $2n^2$ | $2n^2 + 4n$ | **$\approx 1$** | **`memory-bound`** (типичный LLM `decode`) |
 | **GEMM** `X @ W` ($M\times M$ на $M\times M$) | $2M^3$ | $3 \times 2M^2 = 6M^2$ | **$\approx M/3$** | `compute-bound` при $M \ge 1024$ ($\text{AI} \approx 341$) |
 
 > [!IMPORTANT]
@@ -177,7 +177,7 @@ $$\text{MFU} = \frac{\text{actual FLOP/s}}{\text{promised FLOP/s}} \le \min\!\le
 4. `den = num.sum(dim=1)` — читает $MK$, пишет $M$.
 5. `y = num / den[:, None]` — читает $MK$, пишет $MK$.
 
-**Итого:** $5MK + M$ чтений и $3MK + 2M$ записей в `HBM` ($\approx 8MK$ обращений), хотя математически достаточно **1 чтения ($MK$) и 1 записи ($MK$)** — потенциал ускорения в **4×** только за счёт экономии шины!
+**Итого:** $5MK + 2M$ чтений и $3MK + 2M$ записей в `HBM` ($\approx 8MK$ обращений), хотя математически достаточно **1 чтения ($MK$) и 1 записи ($MK$)** — потенциал ускорения в **4×** только за счёт экономии шины.
 
 Точно так же в `naive_gelu` каждое действие (`x^2`, `x^3`, `tanh`, `* 0.5`) гоняет тензор через `HBM`. `torch.compile` или ручное **fused-ядро** склеивает всю цепочку в одно ядро: прочитали один раз в регистры/`SRAM`, посчитали, записали один раз.
 
@@ -193,11 +193,11 @@ $$\text{MFU} = \frac{\text{actual FLOP/s}}{\text{promised FLOP/s}} \le \min\!\le
 
 $$S = \frac{QK^\top}{\sqrt{d}} \in \mathbb{R}^{L \times L}, \qquad P = \text{softmax}(S) \in \mathbb{R}^{L \times L}, \qquad O = PV \in \mathbb{R}^{L \times d}$$
 
-**Главная беда — материализация матрицы $L \times L$ в `HBM`.** На длинном контексте ($L = 32\,768$ или $128\,000$) матрицы $S$ и $P$ (для каждой головы и запроса!) мгновенно выедают десятки гигабайт `HBM`, превращая внимание в тяжёлый `memory-bound` затор.
+**Главная беда — материализация матрицы $L \times L$ в `HBM`.** На длинном контексте ($L = 32\,768$ или $128\,000$) матрицы $S$ и $P$ (для каждой головы и запроса) мгновенно выедают десятки гигабайт `HBM`, превращая внимание в тяжёлый `memory-bound` затор.
 
 ![Сравнение наивного attention с многократными round-trip матрицы N x N в HBM и FlashAttention с тайлингом в SRAM](../assets/images/01-gpu-memory-wall.png)
 
-*Наивный `attention` (слева) постоянно пишет и перечитывает квадратичную матрицу ($L \times L$) через узкую шину `HBM`. `FlashAttention` (справа) грузит $Q, K, V$ тайлами в быструю `SRAM`, считает `softmax` и умножение на лету и никогда не сохраняет полную матрицу в `HBM`.*
+*Наивный `attention` (слева) постоянно пишет и перечитывает квадратичную матрицу через узкую шину `HBM`. `FlashAttention` (справа) грузит $Q, K, V$ тайлами в быструю `SRAM`, считает `softmax` и умножение на лету и не сохраняет полную матрицу в `HBM`. (На самой иллюстрации длина последовательности обозначена как `N` — в тексте и формулах главы это $L$.)*
 
 ### Игрушечный пример Online Softmax на 4 числах (перед формулами)
 
@@ -207,7 +207,7 @@ $$S = \frac{QK^\top}{\sqrt{d}} \in \mathbb{R}^{L \times L}, \qquad P = \text{sof
 2. **Блок 2 `[6, 2]`:** пришёл новый максимум $m_2 = \max(4, 6) = 6$. Старые числа были посчитаны с «неправильной» базой `4`, поэтому считаем **поправочный скаляр** $\alpha = e^{m_1 - m_2} = e^{4 - 6} \approx 0.1353$.
 3. **Новые части:** для блока 2 считаем $\tilde{P}_2 = [e^{6-6}, e^{2-6}] \approx [1.0000, 0.0183]$.
 4. **Обновляем сумму:** $l_2 = \alpha \cdot l_1 + \text{sum}(\tilde{P}_2) \approx 0.1353 \times 1.1353 + 1.0183 = \mathbf{1.1720}$.
-5. **Сверка:** точный полный знаменатель для `[2, 4, 6, 2]` с максимумом `6` равен $e^{-4} + e^{-2} + e^0 + e^{-4} = \mathbf{1.1720}$ — **совпадение до последнего знака!** Точно так же на каждом шаге старый аккумулятор выхода $O_{\text{prev}}$ просто умножается на скаляр $\alpha$.
+5. **Сверка:** точный полный знаменатель для `[2, 4, 6, 2]` с максимумом `6` равен $e^{-4} + e^{-2} + e^0 + e^{-4} = \mathbf{1.1720}$ — совпадение до четвёртого знака. Точно так же на каждом шаге старый аккумулятор выхода $O_{\text{prev}}$ просто умножается на скаляр $\alpha$.
 
 ### Три кита FlashAttention (Dao et al., 2022–2023)
 
@@ -222,7 +222,7 @@ $$O_{\text{new}} = \alpha \cdot O_{\text{prev}} + \tilde{P}_i^{(j)} V^{(j)}$$
 
 После всех $T_k$ тайлов выполняем **одно** финальное деление: $O_i = O_{\text{final}} / l_{\text{final}}$.
 
-3. **Recomputation (перевычисление в backward):** вместо сохранения гигантских матриц $S$ и $P$ размера $O(L^2)$ сохраняем только компактный вектор **`logsumexp`** длины $L$: $L_i = m_{\text{final}} + \log(l_{\text{final}})$. На обратном проходе тайлы пересчитываются прямо в `SRAM`. **Тратим чуть больше дешёвых FLOPs, чтобы на порядок срезать дорогой трафик `HBM`!**
+3. **Recomputation (перевычисление в backward):** вместо сохранения гигантских матриц $S$ и $P$ размера $O(L^2)$ сохраняем только компактный вектор **`logsumexp`** длины $L$: $\text{lse}_i = m_{\text{final}} + \log(l_{\text{final}})$. На обратном проходе тайлы пересчитываются прямо в `SRAM` — тратим чуть больше дешёвых FLOPs, чтобы на порядок срезать дорогой трафик `HBM`.
 
 ```mermaid
 flowchart TD
@@ -265,7 +265,7 @@ flowchart TD
 
 ---
 
-## Практический разбор: архитектура и код
+## Бенчмаркинг CUDA, fused softmax на Triton и цикл FlashAttention-2
 
 ### 1. Правильный бенчмаркинг GPU (без самообмана)
 
@@ -317,7 +317,7 @@ def triton_softmax_kernel(
     x_ptrs = x_ptr + row_idx * x_row_stride + col_offsets
     x_row = tl.load(x_ptrs, mask=mask, other=float("-inf"))
 
-    # 2. Все операции в регистрах / SRAM (0 обращений к HBM!)
+    # 2. Все операции в регистрах / SRAM (0 обращений к HBM)
     x_row = x_row - tl.max(x_row, axis=0)
     numerator = tl.exp(x_row)
     denominator = tl.sum(numerator, axis=0)
@@ -354,7 +354,7 @@ def tiled_flash_attn_forward(Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor,
         for j in range(0, L, Bk):
             Kj = K[j:j + Bk]                                # [Bk, d]
             Vj = V[j:j + Bk]                                # [Bk, d]
-            Sij = (Qi @ Kj.T) * scale                       # [Bq, Bk], только в SRAM!
+            Sij = (Qi @ Kj.T) * scale                       # [Bq, Bk], только в SRAM
 
             m_new = torch.maximum(mi, Sij.max(dim=-1).values)
             P_tilde = torch.exp(Sij - m_new[:, None])       # [Bq, Bk]
@@ -372,7 +372,7 @@ def tiled_flash_attn_forward(Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor,
 
 ---
 
-## Подводные камни, trade-offs и режимы отказа
+## Режимы отказа и тихий fallback на квадратичную память
 
 | Подход | Память под attention | Скорость на длинном $L$ | Когда применять |
 | :--- | :---: | :---: | :--- |
@@ -383,22 +383,21 @@ def tiled_flash_attn_forward(Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor,
 > [!WARNING]
 > **Классический сбой в проде (non-contiguous тензоры и тихий fallback):** если после `.transpose()` забыть `.contiguous()` или передать нестандартную плотную маску внимания, PyTorch `scaled_dot_product_attention` тихо откатится с `FlashAttention` на `math`-реализацию с памятью $O(L^2)$ и внезапным `CUDA OOM` на длинном запросе. Логируйте выбранный backend или проверяйте через `torch.profiler`.
 
-> [!TIP]
-> **Оптимизируйте только по профайлеру (`Nsight Systems` / `torch.profiler`).** Выжимать PTX из `ReLU` бессмысленно, если 85% времени съедают uncoalesced-копирования или плохая `wave quantization`. Сначала замер, потом гипотеза, потом замер.
-
-> [!IMPORTANT]
-> **FlashAttention не спасает `decode` от чтения KV-cache.** Он убирает $O(L^2)$ при `prefill` и обучении, но при генерации одного токена на длинном контексте мы всё равно обязаны вычитывать весь **KV-cache** из `HBM` на каждом шаге (для этого нужны `GQA`, `MLA` и `PagedAttention`, см. Главы 02 и 05).
+Две границы оптимизации, о которых важно помнить:
+- **Профилируйте до оптимизации** (`Nsight Systems` / `torch.profiler`): переписывать `ReLU` бессмысленно, если 85% времени уходит на uncoalesced-копирования или `wave quantization`.
+- **FlashAttention не спасает `decode` от чтения KV-cache:** он убирает $O(L^2)$ при `prefill` и обучении, но при генерации токена по одному GPU всё равно читает весь KV-cache из `HBM` (для этого нужны `GQA`, `MLA` и `PagedAttention`, см. Главы 02 и 05).
 
 ---
 
-## Ключевые выводы (Cheat Sheet)
+## Справочник профилирования: симптом → метрика → действие
 
-- **Главное узкое место LLM-железа — `HBM` bandwidth**, а не терафлопсы: за 20 лет FLOPs выросли в ~60 000×, а скорость памяти лишь в ~100×.
-- **Считайте Arithmetic Intensity:** порог `compute-bound` для H100 BF16 — **~295 FLOP/byte**. `decode` (`GEMV`), `RMSNorm` и активации — `memory-bound`; `prefill` и обучение (`GEMM`) — `compute-bound`.
-- **Формула бюджета обучения:** ~**$6ND$ FLOPs** (`N` — параметры, `D` — токены; `2ND` forward + `4ND` backward). Хороший ориентир — **MFU ≥ 50%**.
-- **GPU скрывает задержку очередью варпов:** избегайте `control divergence`, `bank conflicts` в `SMEM` (32 банка), невыровненного доступа к `HBM` (128B транзакции) и `wave quantization`.
-- **Operator fusion и Triton** держат промежуточные данные в регистрах/`SRAM`, снижая трафик `HBM` в 4× и более.
-- **FlashAttention-1/2** заменяет $O(L^2)$ буфер в `HBM` на **тайлинг + online softmax + recomputation** через `logsumexp`. Ценой +13% FLOPs трафик `HBM` падает в **9.2×**, а время — в **5.7×**.
+| Симптом / задача | Что замерить | Действие |
+| :--- | :--- | :--- |
+| GPU недозагружен, `MFU < 20%` | `AI = FLOPs / HBM bytes` vs `295 FLOP/byte` (H100 BF16) | Если ниже — вы в `memory-bound`: батчинг, `operator fusion`, квантизация |
+| Внезапный `CUDA OOM` на длинном `L` | Активный backend `scaled_dot_product_attention` | Убедитесь, что тензоры `.contiguous()` и не произошёл fallback на `math` |
+| Ядро Triton/CUDA вдвое медленнее теории | `occupancy`, `bank conflicts`, `warp divergence`, `grid % num_SM` | Уменьшите регистры на поток, добавьте `swizzling`, выровняйте число блоков под `SM` |
+| Замер в Python показывает нереальные мкс | Есть ли `torch.cuda.synchronize()` / `CUDA Event` | Всегда прогревайте и синхронизируйте очередь CUDA перед таймингом |
+| Нужно прикинуть срок претрейна до аренды кластера | `6 * N * D / (n_GPU * peak_FLOPs * MFU)` | Закладывайте реалистичный `MFU ≈ 0.45–0.55` |
 
 ---
 
